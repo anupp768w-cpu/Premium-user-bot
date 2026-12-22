@@ -184,6 +184,19 @@ class StarsTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(self.panel.pending)
         self.assertFalse(self.client.sent)
 
+    async def test_formatting_only_change_invalidates_paid_approval(self):
+        self.settings["emoji_slots"]["_layout"] = "stacked"
+        action, mid = await self.prepare()
+        draft = self.panel.pending
+        self.settings["emoji_slots"]["_template"] = "cards"
+        text, entities = await self.panel.plan(self.settings, True)
+        self.assertEqual(text, draft.text)
+        self.assertNotEqual(entities, draft.entities)
+        await self.tap(action, mid=mid)
+        self.assertFalse(self.client.sent)
+        self.assertIsNone(self.panel.pending)
+        self.assertIn("Naya preview", self.messages[-1][0])
+
     async def test_timeout_is_not_retried(self):
         self.client.fail_send = True
         action, mid = await self.prepare()

@@ -13,7 +13,8 @@ import random
 import time
 from dataclasses import dataclass, field
 
-from logos import PAYMENTS, brand_slug, display_names, display_slots, layout_mode, show_stock, with_logos
+from logos import PAYMENTS, brand_slug, display_names, display_slots, show_stock, with_logos
+from design import Design
 from autoemoji import logo_source_counts, merge_slots
 from catalog import CatalogError, normalise_selection, select_products
 from render import (
@@ -256,10 +257,12 @@ def build_plan(settings, products):
     auto_logos = settings.get("auto_logos", True) is not False
     items = with_logos(items, settings)
     headline = pick_headline(settings)  # rotating BIG sale headline
+    design = Design.current(settings)
     text, entities = render_list(
         items, footer=footer, emoji_slots=slots, brand_emojis=brands,
         auto_logos=auto_logos, headline=headline, show_stock=show_stock(settings),
-        layout=layout_mode(settings), names=display_names(settings))
+        layout=design.layout, template=design.template, style=design.style,
+        names=display_names(settings))
     if len(text) > 4096:
         raise SkipCycle("List 4096 characters se badi hai. Compact layout, short names "
                         "ya kam products select karo.")

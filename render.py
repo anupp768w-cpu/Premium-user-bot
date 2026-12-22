@@ -12,6 +12,7 @@ units, as Telegram requires.
 
 import json
 import re
+import unicodedata
 
 from logos import PAYMENTS, show_stock as stock_visible
 from autoemoji import brand_icon_for
@@ -19,6 +20,8 @@ from catalog import LOW_STOCK_AT, CatalogError, format_price, strip_urls
 
 DEFAULT_BOT_USERNAME = "TheCupponsStoreBot"
 DIVIDER = "──────────────────"
+RULES = {"original": DIVIDER, "signature": "━━━━━  ◇  ━━━━━",
+         "press": "┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄", "clean": ""}
 FOOTER_MODES = ("bot", "own", "bio", "custom", "none")
 
 EMOJI_SLOTS = {
@@ -264,17 +267,25 @@ def _render_footer(builder, parts, slots):
         builder.add(parts["text"], bold=True)
 
 
-def render_list(items, footer=None, emoji_slots=None, brand_emojis=None,
-                store_name="Cuppons Store", auto_logos=True, headline=None,
-                show_stock=True, layout="spaced", names=None):
-    """One premium list post -> (plain_text, entity_dicts)."""
-    if not items:
-        raise CatalogError("no selected products to post")
-    slots = normalise_emoji_slots(emoji_slots)
-    brands = normalise_brand_emojis(brand_emojis)
-
-    b = TextBuilder()
-    headline = strip_urls(re.sub(r"<[^>]+>", "", str(headline or ""))).strip()
+def _header(b, slots, headline, store_name, style):
+    if style != "original":
+        # Use Telegram's native bold for the alternate mastheads. Preserve custom wording.
+        title = (unicodedata.normalize("NFKC", headline)
+                 if headline in DEFAULT_HEADLINES else headline)
+        title = title or f"{store_name} — Live Prices"
+        subtitle = headline and title.casefold() != store_name.casefold()
+        if style == "signature":
+            b.add("✦  ").add(title, bold=True)
+            if subtitle:
+                b.add("\n").add(store_name, italic=True)
+        elif style == "press":
+            b.add(store_name.upper() if subtitle else title, bold=True)
+            b.add("\n").add(title if subtitle else "Price list", italic=True)
+        else:
+            b.add(title, bold=True)
+            if subtitle:
+                b.add("  /  ").add(store_name, italic=True)
+        return
     if headline:
         b.slot(slots, "header")
         b.add(" ")
@@ -288,46 +299,82 @@ def render_list(items, footer=None, emoji_slots=None, brand_emojis=None,
         b.slot(slots, "header")
         b.add(" ")
         b.add(f"{store_name} — Live Prices", bold=True)
-    b.add(f"\n{DIVIDER}")
+
+
+def _logo(b, item, slots, brands, auto_logos):
+    brand = brands.get(item["key"])
+    auto_icon, _source = brand_icon_for(item)
+    if brand:
+        b.emoji(brand, EMOJI_SLOTS["product"])
+    elif auto_logos and item.get("brand_emoji_id"):
+        # Fallback wahi auto brand icon hai, taaki Premium na
+        # ho tab bhi line par sahi brand icon dikhe.
+        b.emoji({"id": str(item["brand_emoji_id"]),
+                 "fallback": item.get("brand_fallback") or auto_icon}, auto_icon)
+    elif auto_logos:
+        b.add(auto_icon)
+    else:
+        b.slot(slots, "product")
+
+
+def _stock(b, item, slots, sold_out):
+    b.add(" · ")
+    if sold_out:
+        b.slot(slots, "sold_out")
+        b.add(" ")
+        b.add("Sold out", bold=True)
+    elif int(item["stock"]) <= LOW_STOCK_AT:
+        b.slot(slots, "low_stock")
+        b.add(f" {item['stock']} left")
+    else:
+        b.slot(slots, "stock")
+        b.add(f" {item['stock']} in stock")
+
+
+def render_list(items, footer=None, emoji_slots=None, brand_emojis=None,
+                store_name="Cuppons Store", auto_logos=True, headline=None,
+                show_stock=True, layout="spaced", names=None,
+                template="classic", style="original"):
+    """One premium list post -> (plain_text, entity_dicts)."""
+    if not items:
+        raise CatalogError("no selected products to post")
+    slots = normalise_emoji_slots(emoji_slots)
+    brands = normalise_brand_emojis(brand_emojis)
+    b = TextBuilder()
+    headline = strip_urls(re.sub(r"<[^>]+>", "", str(headline or ""))).strip()
+    _header(b, slots, headline, store_name, style)
+    rule = "\n" + RULES.get(style, DIVIDER)
+    b.add(rule)
+    featured = next((i for i, row in enumerate(items) if int(row.get("stock") or 0) > 0), None)
     for index, item in enumerate(items):
         b.add("\n" if not index or layout == "compact" else "\n\n")
-        # Logo automatic hai, manually kuch set nahi karna padta:
-        # manual brand override > store catalog ka animated logo
-        # (brand_emoji_id) > brand keyword icon > category icon.
-        brand = brands.get(item["key"])
-        auto_icon, _source = brand_icon_for(item)
-        if brand:
-            b.emoji(brand, EMOJI_SLOTS["product"])
-        elif auto_logos and item.get("brand_emoji_id"):
-            # Fallback wahi auto brand icon hai, taaki Premium na
-            # ho tab bhi line par sahi brand icon dikhe.
-            b.emoji({"id": str(item["brand_emoji_id"]),
-                     "fallback": item.get("brand_fallback") or auto_icon}, auto_icon)
-        elif auto_logos:
-            b.add(auto_icon)
-        else:
-            b.slot(slots, "product")
-        name = strip_urls((names or {}).get(item["key"])) or strip_urls(item["name"]) or item["key"]
+        start, first_entity = b.offset, len(b.entities)
+        spotlight = template == "spotlight" and index == featured
+        card = template == "cards" or spotlight
         sold_out = int(item.get("stock") or 0) <= 0
-        b.add(" ")
-        b.add(name, strike=sold_out)
-        b.add("\n\u2003  " if layout == "stacked" else " — ")
-        b.add(f"{format_price(item['usd'])} USDT", bold=True)
-        if not show_stock and not sold_out:
-            continue
-        b.add(" · ")
-        if sold_out:
-            b.slot(slots, "sold_out")
-            b.add(" ")
-            b.add("Sold out", bold=True)
-        elif int(item["stock"]) <= LOW_STOCK_AT:
-            b.slot(slots, "low_stock")
-            b.add(f" {item['stock']} left")
-        else:
-            b.slot(slots, "stock")
-            b.add(f" {item['stock']} in stock")
-    b.add(f"\n{DIVIDER}")
-    b.add("\nPay via  ")
+        name = strip_urls((names or {}).get(item["key"])) or strip_urls(item["name"]) or item["key"]
+        price = f"{format_price(item['usd'])} USDT"
+        if spotlight:
+            b.add("FEATURED", italic=True).add("\n")
+        elif template == "numbered":
+            b.add(f"{index + 1:02d}", bold=True).add("   ")
+        elif template == "price":
+            b.add(price, bold=True).add("\n" if layout == "stacked" else "   /   ")
+        _logo(b, item, slots, brands, auto_logos)
+        b.add(" ").add(name, bold=card or template == "mini", strike=sold_out)
+        if template != "price":
+            separator = "  ·  " if template == "mini" else " — "
+            if layout == "stacked" or spotlight:
+                separator = "\n\u2003  "
+            b.add(separator).add(price, bold=template != "mini", italic=template == "mini")
+        if show_stock or sold_out:
+            _stock(b, item, slots, sold_out)
+        if card:
+            # Quote a whole paragraph. Outer entity precedes the nested logo and formatting.
+            b.entities.insert(first_entity, {"type": "blockquote", "offset": start,
+                                             "length": b.offset - start})
+    b.add(rule)
+    b.add("\nPay via  " if style == "original" else "\n")
     b.slot(slots, "binance")
     b.add(" Binance Pay", bold=True)
     b.add("  ·  ")

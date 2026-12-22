@@ -53,6 +53,33 @@ Jo cheez type karni padti hai (group username, custom interval, footer
 text, premium emoji) wahan bot poochta hai, tum reply karte ho, save ho
 jata hai. Changes bina restart agle cycle se apply hote hain.
 
+## 🎨 Message templates & styles
+
+Control bot ki private chat mein `/panel` → **Message templates & styles**
+kholo. Product select karne ke baad har tap par usi message mein preview
+badlega. Upar ki do rows se template, agli do se header style aur phir
+spacing chuno. **Apply design** se regular aur Stars group ke liye design
+save hoga. **Panel** dabane se draft band hoga. **Saved design** se current
+settings wapas dekho. **Classic reset** ka preview bhi Apply ke baad save hota hai.
+
+| Template | Product list |
+| --- | --- |
+| Classic | Logo, naam aur bold price |
+| Spotlight | Pehla available product featured quote mein |
+| Cards | Har product Telegram ke alag quote mein |
+| Numbered | Selected order mein 01, 02, 03… |
+| Price first | USDT price ke baad logo aur naam |
+| Minimal | Bold naam, italic price |
+
+**Original** mein header emoji, **Signature** mein decorative lines,
+**Clean** mein simple title aur **Press** mein store ke neeche subtitle
+dikhta hai. Inke saath **Spaced**, **Compact** ya **Two lines** use karo.
+Spotlight mein featured price hamesha alag line par aayega.
+
+Preview aur Apply se group mein koi message nahi jata. Regular scheduler
+agle post se saved design use karega. Stars group ke liye alag se fee check
+aur naya confirmation chahiye. Existing settings aur SQL schema same rahenge.
+
 ## List kaisi dikhegi
 
 ```
@@ -68,7 +95,7 @@ Pay via  🟡 Binance Pay  ·  📲 UPI
 🛒 Order via @TheCupponsStoreBot
 ```
 
-Products selected order mein dikhte hain. Har price bold hai. Is example mein
+Products selected order mein dikhte hain. Classic mein har price bold hai. Is example mein
 **Show stock** OFF hai. Zero stock wale products sirf Always Show par dikhte hain.
 
 **Payment logos** ke liye `/panel` → **Product logos** → **Create / sync public pack**.

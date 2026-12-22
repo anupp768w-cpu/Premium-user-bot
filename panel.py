@@ -11,11 +11,12 @@ product keys through short hashes kept in PanelState.key_map.
 import hashlib
 import re
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta, timezone
 
 from catalog import format_price, normalise_selection, stock_label, strip_urls, toggle_always, toggle_selection
 from autoemoji import SLOT_MATCH
+from design import Design, STYLES, TEMPLATES
 from logos import BRANDS, PAYMENTS, LAYOUTS, display_names, display_slots, layout_mode, show_stock
 from core import MIN_INTERVAL, cleared_safety, safety_status
 from render import (
@@ -86,6 +87,7 @@ def home_screen(settings, status_line="", now=None):
         f"Status: {'▶️ ON' if enabled else '⏹ OFF'} · "
         f"har {settings.get('interval_seconds', 30)} sec\n"
         f"Group: {settings.get('group_target') or '(set nahi hai)'}\n"
+        f"🎨 {Design.current(settings).label}\n"
         f"Selected: {len(selected)} products · "
         f"Footer: {settings.get('footer_mode') or 'bot'} "
         f"(@{settings.get('bot_username') or 'TheCupponsStoreBot'})"
@@ -97,6 +99,7 @@ def home_screen(settings, status_line="", now=None):
          ("🚀 Post now", "post_now")],
         [("⭐ Stars group · Manual only", "stars:menu")],
         [("👁 Preview", "preview"), ("🧪 Send Test", "send_test")],
+        [("🎨 Message templates & styles", "design")],
         [("🎨 Layout", "layout"), ("🟣 MUSE AI logo", "muse")],
         [("🛍 Products select", "products:0"), ("📌 Selected", "selected:0")],
         [(f"📦 Show stock: {'ON' if show_stock(settings) else 'OFF'}", "toggle_stock"),
@@ -242,6 +245,25 @@ def selected_screen(settings, state, page=0, catalog_by_key=None):
         "📌 Naam tap karo • Rename, order ya logo badlo\n"
         "Sold out bhi dikhe ON = stock 0 par bhi list me rahega;\n"
         "OFF = stock 0 par hide, restock par automatic wapas.", buttons)
+
+
+def design_buttons(draft, active, valid=True):
+    """Each preview button carries all three choices, even across restarts."""
+    def choices(field, options):
+        return [(("✓ " if key == getattr(draft, field) else "") + label,
+                 "design:" + replace(draft, **{field: key}).code)
+                for key, label in options.items()]
+
+    templates = choices("template", TEMPLATES)
+    styles = choices("style", STYLES)
+    rows = [templates[:3], templates[3:], styles[:2], styles[2:], choices("layout", LAYOUTS)]
+    if valid and draft != active:
+        rows.append([("✅ Apply design", "apply_design:" + draft.code),
+                     ("↩ Saved design", "design")])
+    elif not valid:
+        rows.append([("🛍 Products", "products:0"), ("🔄 Retry", "design:" + draft.code)])
+    rows.append([("⬅️ Panel", "home"), ("Classic reset", "design:" + Design().code)])
+    return rows
 
 
 def layout_screen(settings):

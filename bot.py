@@ -27,16 +27,18 @@ import httpx
 from telethon import Button, TelegramClient, events
 from telethon.errors import (
     ChannelPrivateError, ChatWriteForbiddenError, FloodWaitError,
+    DocumentInvalidError, MessageNotModifiedError,
     SlowModeWaitError, UserBannedInChannelError,
 )
 from telethon.sessions import StringSession
 from telethon.tl.functions.messages import GetStickerSetRequest
 from telethon.tl.types import (
-    InputStickerSetShortName, MessageEntityBold, MessageEntityCustomEmoji,
+    InputStickerSetShortName, MessageEntityBlockquote, MessageEntityBold, MessageEntityCustomEmoji,
     MessageEntityItalic, MessageEntityMention, MessageEntityStrike,
 )
 
 import panel as panel_mod
+from design import Design
 from stars import StarsPanel, check_regular_group
 from logo_pack import PackError, prepare_muse_png, publish_muse_logo, sync_pack
 from logos import PACK_EMOJIS, display_slots, with_logos
@@ -45,7 +47,7 @@ from autoemoji import (
 )
 from catalog import CatalogError, parse_catalog, select_products
 from core import (
-    build_plan, cleared_safety, jitter, manual_logos, merge_settings, run_cycle,
+    SkipCycle, build_plan, cleared_safety, jitter, manual_logos, merge_settings, run_cycle,
     safety_status,
 )
 from panel import (
@@ -262,6 +264,7 @@ async def fetch_auto_emoji_slots(force=False):
 
 
 _ENTITY_TYPES = {"bold": MessageEntityBold, "italic": MessageEntityItalic,
+                 "blockquote": MessageEntityBlockquote,
                  "strike": MessageEntityStrike, "mention": MessageEntityMention}
 
 
@@ -597,6 +600,53 @@ async def confirm_muse(event, code):
     await show_screen(event.chat_id, "muse", edit_id=event.message_id)
 
 
+async def on_design(event, data):
+    """Edit only the private panel. Apply changes the design, never sends a post."""
+    if event.chat_id != ADMIN_ID:
+        await event.answer("Private panel mein templates kholo.", alert=True)
+        return
+    action, _, code = data.partition(":")
+    settings = await load_settings()
+    active = Design.current(settings)
+    draft = active if data == "design" else Design.parse(code)
+    if not draft:
+        await event.answer("Template dobara select karo.", alert=True)
+        return
+    applying = action == "apply_design"
+    if not applying:
+        await event.answer("Preview · " + draft.label + "\nApply design se save karo.")
+    try:
+        # A fresh catalog on open and Apply. Nearby style taps can reuse it.
+        products = await fetch_products() if applying or not code else await catalog_cached()
+        plan = build_plan({**settings, **draft.patch(settings)}, products)
+    except (SkipCycle, CatalogError) as error:
+        plan = None
+        reason = str(error) if isinstance(error, SkipCycle) else "Catalog load nahi hua. Retry karo."
+        if applying:
+            await event.answer("Design save nahi hua.", alert=True)
+    if applying and plan:
+        await save_settings(draft.patch(settings))
+        await event.answer("✅ Saved · " + draft.label)
+        return await show_screen(event.chat_id, "home", edit_id=event.message_id)
+
+    rows = panel_mod.design_buttons(draft, active, valid=bool(plan))
+    text = plan.text if plan else f"🎨 {draft.label}\n\n{reason}"
+    buttons = _buttons(panel_mod.Screen(text, rows))
+    premium = bool(plan) and await user_is_premium()
+    for custom in ([True, False] if premium else [False]):
+        entities = to_telethon_entities(plan.entities, custom) if plan else []
+        try:
+            return await control_bot.edit_message(
+                event.chat_id, event.message_id, text, parse_mode=None,
+                link_preview=False, formatting_entities=entities, buttons=buttons)
+        except MessageNotModifiedError:
+            return
+        except DocumentInvalidError:
+            # The control bot may lack permission for a custom emoji.
+            if not custom:
+                raise
+
+
 async def on_panel_callback(event):
     if not is_admin(event.sender_id, ADMIN_ID):
         await event.answer("Ye panel sirf owner ke liye hai.", alert=True)
@@ -619,6 +669,8 @@ async def on_panel_callback(event):
     if data != "noop":
         panel_state.prompt = ""
         _muse_pending.clear()
+    if data == "design" or data.startswith(("design:", "apply_design:")):
+        return await on_design(event, data)
     settings = await load_settings()
     transition = apply_callback(data, settings, panel_state)
     if transition.patch:
