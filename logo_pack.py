@@ -156,3 +156,52 @@ async def sync_pack(token, admin_id, username):
     if not entries:
         raise PackError("Telegram se logo IDs nahi mili. Dobara sync karo.")
     return {**existing, **entries}, name
+
+
+def prepare_muse_png(data):
+    """Decode a small static image, strip metadata, and pad it to 100x100."""
+    from io import BytesIO
+    from PIL import Image, ImageOps
+
+    if not data or len(data) > 5 * 1024 * 1024:
+        raise PackError("5 MB tak ki PNG ya JPG bhejo.")
+    try:
+        with Image.open(BytesIO(data), formats=["PNG", "JPEG"]) as source:
+            if source.width * source.height > 12_000_000 or source.is_animated:
+                raise PackError("Static image bhejo, maximum 12 megapixels.")
+            logo = ImageOps.exif_transpose(source).convert("RGBA")
+            if not logo.getbbox():
+                raise PackError("Image khaali hai. Dusra logo bhejo.")
+            logo = ImageOps.contain(logo, (96, 96), Image.Resampling.LANCZOS)
+            badge = Image.new("RGBA", (100, 100))
+            badge.alpha_composite(logo, ((100 - logo.width) // 2, (100 - logo.height) // 2))
+            out = BytesIO()
+            badge.save(out, format="PNG")
+            return out.getvalue()
+    except (OSError, ValueError, Image.DecompressionBombError) as exc:
+        raise PackError("Image read nahi hui. Static PNG ya JPG bhejo.") from exc
+
+
+async def publish_muse_logo(token, admin_id, username, png):
+    """Only called after confirmation. Keep the shared product pack intact."""
+    import hashlib
+    # Use the normalized image to make retries idempotent. No personal data in the title.
+    name = f"Muse{hashlib.sha256(png).hexdigest()[:16]}_by_{username}"
+    if not re.fullmatch("[a-zA-Z][a-zA-Z0-9_]{0,63}", name) or "__" in name:
+        raise PackError("Pack name invalid. Telegram custom emoji option use karo.")
+    async def lookup():
+        return await asyncio.to_thread(_telegram, token, "getStickerSet", {"name": name})
+
+    current = await lookup()
+    if current is None:
+        sticker = {"sticker": "attach://muse", "format": "static",
+                   "emoji_list": [BRANDS["museai"]]}
+        await asyncio.to_thread(_telegram, token, "createNewStickerSet", {
+            "name": name, "user_id": str(admin_id), "title": "Muse AI Logo",
+            "sticker_type": "custom_emoji", "stickers": json.dumps([sticker]),
+        }, {"muse": ("muse.png", png, "image/png")})
+        current = await lookup()
+    logo = pack_entries(current).get("museai")
+    if not logo:
+        raise PackError("Logo ID abhi nahi mili. Thodi der baad wahi image dobara bhejo.")
+    return logo, name

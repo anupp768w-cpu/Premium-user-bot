@@ -14,9 +14,9 @@ import time
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 
-from catalog import format_price, normalise_selection, stock_label, toggle_always, toggle_selection
+from catalog import format_price, normalise_selection, stock_label, strip_urls, toggle_always, toggle_selection
 from autoemoji import SLOT_MATCH
-from logos import BRANDS, PAYMENTS, display_slots, show_stock
+from logos import BRANDS, PAYMENTS, LAYOUTS, display_names, display_slots, layout_mode, show_stock
 from core import MIN_INTERVAL, cleared_safety, safety_status
 from render import (
     EMOJI_SLOTS, FOOTER_MODES, headline_pool, normalise_brand_emojis,
@@ -96,6 +96,7 @@ def home_screen(settings, status_line="", now=None):
         [("⏹ Off karo" if enabled else "▶️ On karo", "toggle_on"),
          ("🚀 Post now", "post_now")],
         [("👁 Preview", "preview"), ("🧪 Send Test", "send_test")],
+        [("🎨 Layout", "layout"), ("🟣 MUSE AI logo", "muse")],
         [("🛍 Products select", "products:0"), ("📌 Selected", "selected:0")],
         [(f"📦 Show stock: {'ON' if show_stock(settings) else 'OFF'}", "toggle_stock"),
          ("🏷 Product logos", "logo_setup")],
@@ -219,11 +220,11 @@ def selected_screen(settings, state, page=0, catalog_by_key=None):
     for entry in entries[page * PAGE_SIZE:(page + 1) * PAGE_SIZE]:
         key = entry["key"]
         product = (catalog_by_key or {}).get(key)
-        name = product["name"][:30] if product else key
+        name = (display_names(settings).get(key) or (product["name"] if product else key))[:30]
         live = (f"{format_price(product['usd'])} USDT · {stock_label(product['stock'])}"
                 if product else "catalog me nahi")
         token = state.key_token(key)
-        buttons.append([(f"{name} — {live}", "noop")])
+        buttons.append([(f"✏️ {name} — {live}", f"edititem:{token}")])
         buttons.append([
             (f"{'✅' if entry['always'] else '⬜'} Sold out bhi dikhe",
              f"always:{token}:{page}"),
@@ -237,9 +238,59 @@ def selected_screen(settings, state, page=0, catalog_by_key=None):
         nav.append(("Next ➡️", f"selected:{page + 1}"))
     buttons += [nav, _back()]
     return Screen(
-        "📌 Selected products (list isi order me jayegi)\n"
+        "📌 Naam tap karo • Rename, order ya logo badlo\n"
         "Sold out bhi dikhe ON = stock 0 par bhi list me rahega;\n"
         "OFF = stock 0 par hide, restock par automatic wapas.", buttons)
+
+
+def layout_screen(settings):
+    current = layout_mode(settings)
+    modes = [(("✓ " if key == current else "") + label, f"layout:{key}")
+             for key, label in LAYOUTS.items()]
+    return Screen(
+        "🎨 List layout\n"
+        "Spaced · har product ke beech ek khaali line\n"
+        "Compact · ek ke neeche ek product\n"
+        "Two lines · naam ke neeche price aur stock\n\n"
+        "Selected mein product tap karke short name aur order badlo.",
+        [modes, [("📌 Selected", "selected:0"), ("👁 Preview", "layout_preview")], _back()])
+
+
+def muse_screen(settings):
+    custom = display_slots(settings).get("_muse_logo")
+    return Screen(
+        "🟣 MUSE AI logo\n"
+        + ("Aapka custom logo active hai." if custom else "Default logo active hai.")
+        + "\nSabhi MUSE AI plans par lagega. Kisi product ka alag manual logo ho "
+          "toh wahi dikhega.\n\n"
+          "Telegram custom emoji directly set kar sakte ho. PNG/JPG se "
+          "naya public emoji pack sirf confirmation ke baad banega. "
+          "Reset se pehle banaya hua pack delete nahi hoga.",
+        [[("⭐ Telegram custom emoji", "prompt:muse_emoji")],
+         [("🖼 PNG / JPG upload", "prompt:muse_image")],
+         [("↩ Default logo", "muse_reset"), ("👁 Preview", "muse_preview")],
+         _back()])
+
+
+def item_screen(settings, state, key):
+    items = normalise_selection(settings.get("selected"))
+    pos = next((i for i, entry in enumerate(items) if entry["key"] == key), None)
+    if pos is None:
+        return Screen("Product select karo.", [[("📌 Selected", "selected:0")]])
+    name = next((p["name"] for p in state.catalog if p["key"] == key), key)
+    alias = display_names(settings).get(key, name)
+    token = state.key_token(key)
+    moves = []
+    if pos:
+        moves.extend([("⏫ Top", f"move:top:{token}"), ("⬆ Up", f"move:up:{token}")])
+    if pos < len(items) - 1:
+        moves.append(("⬇ Down", f"move:down:{token}"))
+    rows = [moves] if moves else []
+    rows += [[("✏️ Short name", f"prompt:alias:{token}"), ("↩ Original", f"unalias:{token}")],
+             [("🏷 Product logo", f"brand:{token}"), ("👁 Preview", f"item_preview:{token}")],
+             [("⬅️ Selected", f"selected:{pos // PAGE_SIZE}")]]
+    return Screen(f"📌 {pos + 1}/{len(items)} · {name}\nPost mein naam • {alias}\n"
+                  "Price aur stock live catalog se aayenge.", rows)
 
 
 def logo_setup_screen(settings):
@@ -255,7 +306,8 @@ def logo_setup_screen(settings):
         "Sirf wahi logos use karein jinki permission hai.\n\n"
         "MUSE AI ke liye M icon hai. Manual overrides pehle rahenge. "
         "Baaki products par normal emoji dikhega. Group mein test post nahi jayega.",
-        [[("✅ Create / sync public pack", "create_logos")],
+        [[("🟣 MUSE AI logo", "muse")],
+         [("✅ Create / sync public pack", "create_logos")],
          [("🟡 Binance Pay", "emoji_slot:binance"), ("📲 UPI", "emoji_slot:upi")],
          [("✍️ Set one product manually", "brand_list")], _back()])
 
@@ -391,6 +443,42 @@ def apply_callback(data, settings, state):
         return Transition(screen="", notice="")
     if data == "home":
         return Transition(screen="home")
+    if data in ("layout", "muse"):
+        return Transition(screen=data)
+    if data in ("layout_preview", "muse_preview"):
+        return Transition(action="preview", screen=data.split("_")[0])
+    if data.startswith("layout:"):
+        mode = data.split(":", 1)[1]
+        if mode not in LAYOUTS:
+            return Transition(screen="layout")
+        slots = display_slots(settings)
+        slots["_layout"] = mode
+        return Transition(patch={"emoji_slots": slots}, screen="layout",
+                          notice=f"{LAYOUTS[mode]} saved")
+    if data == "muse_reset":
+        slots = display_slots(settings)
+        slots.pop("_muse_logo", None)
+        return Transition(patch={"emoji_slots": slots}, screen="muse", notice="Default logo restored")
+    if data.startswith(("edititem:", "move:", "unalias:", "item_preview:")):
+        key = state.resolve(data.rsplit(":", 1)[-1])
+        items = normalise_selection(settings.get("selected"))
+        pos = next((i for i, entry in enumerate(items) if entry["key"] == key), None)
+        if pos is None:
+            return Transition(screen="selected", notice="Selected list refresh karo")
+        edit = Transition(screen="item", key=key)
+        if data.startswith("move:"):
+            dest = {"up": pos - 1, "down": pos + 1, "top": 0}.get(data.split(":")[1], pos)
+            if 0 <= dest < len(items) and dest != pos:
+                items.insert(dest, items.pop(pos))
+                edit.patch = {"selected": items}
+        elif data.startswith("unalias:"):
+            slots, names = display_slots(settings), display_names(settings)
+            names.pop(key, None)
+            slots["_names"] = names
+            edit.patch = {"emoji_slots": slots}
+        elif data.startswith("item_preview:"):
+            edit.action = "preview"
+        return edit
     if data == "toggle_on":
         on = not settings.get("enabled")
         return Transition(patch={"enabled": on}, screen="home",
@@ -520,6 +608,9 @@ def apply_callback(data, settings, state):
 
 
 PROMPT_TEXTS = {
+    "muse_emoji": "MUSE AI ke liye ek Telegram custom emoji bhejo. Cancel ke liye /cancel.",
+    "muse_image": "Apna logo PNG/JPG mein bhejo (5 MB tak). Public pack banane se "
+                  "pehle confirm karna hoga. Cancel ke liye /cancel.",
     "interval": "Custom interval seconds me bhejo (jaise 45). Minimum 20.",
     "group": "Promotion group ka @username ya ID bhejo (jaise @my_promo_group).",
     "bot_username": "Bot ka username bhejo (jaise @TheCupponsStoreBot).",
@@ -533,6 +624,8 @@ PROMPT_TEXTS = {
 
 
 def prompt_text(prompt):
+    if prompt.startswith("alias:"):
+        return "Short name bhejo (1–50 characters, bina URL). Cancel ke liye /cancel."
     if prompt.startswith("emoji:"):
         return (f"⭐ Ab '{prompt[6:]}' slot ke liye apna premium emoji "
                 "bhej do (sirf emoji wala message).")
@@ -549,6 +642,19 @@ def apply_prompt(prompt, text, settings, state):
     """Text reply -> Transition (emoji prompts handled by caller, jise
     message entities chahiye hote hain)."""
     text = str(text or "").strip()
+    if prompt.startswith("alias:"):
+        key = state.resolve(prompt.split(":", 1)[1])
+        if not key or not any(p["key"] == key for p in normalise_selection(settings.get("selected"))):
+            return Transition(screen="selected", notice="Selected list refresh karo")
+        label = " ".join(text.split())
+        if (not 1 <= len(label) <= 50 or label != strip_urls(label)
+                or re.search(r"[<>@]|\b[\w-]+\.[a-zA-Z]{2,}\b", label)):
+            return Transition(screen="item", key=key, notice="1–50 characters ka naam bina link bhejo.")
+        slots, names = display_slots(settings), display_names(settings)
+        names[key] = label
+        slots["_names"] = names
+        return Transition(patch={"emoji_slots": slots}, screen="item", key=key,
+                          notice="Short name saved ✅")
     if prompt == "interval":
         if not text.isdigit():
             return Transition(screen="interval", notice="❌ Sirf number bhejo, jaise 45")

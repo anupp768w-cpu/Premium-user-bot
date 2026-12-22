@@ -13,7 +13,7 @@ import random
 import time
 from dataclasses import dataclass, field
 
-from logos import PAYMENTS, display_slots, show_stock, with_logos
+from logos import PAYMENTS, brand_slug, display_names, display_slots, layout_mode, show_stock, with_logos
 from autoemoji import logo_source_counts, merge_slots
 from catalog import CatalogError, normalise_selection, select_products
 from render import (
@@ -216,6 +216,16 @@ class SkipCycle(Exception):
     """Is cycle me post nahi jayega; message owner alert ke liye hai."""
 
 
+def manual_logos(settings, items):
+    brands = normalise_brand_emojis(settings.get("brand_emojis"))
+    muse = normalise_brand_emojis({"muse": display_slots(settings).get("_muse_logo")}).get("muse")
+    if muse:
+        for item in items:
+            if brand_slug(item) == "museai":
+                brands.setdefault(item["key"], muse)
+    return brands
+
+
 def build_plan(settings, products):
     if not settings.get("selected"):
         raise SkipCycle("Koi product select nahi hai. Panel me Products se "
@@ -242,13 +252,17 @@ def build_plan(settings, products):
         for slug in PAYMENTS:
             if slug in pack:
                 slots.setdefault(slug, pack[slug])
-    brands = normalise_brand_emojis(settings.get("brand_emojis"))
+    brands = manual_logos(settings, items)
     auto_logos = settings.get("auto_logos", True) is not False
     items = with_logos(items, settings)
     headline = pick_headline(settings)  # rotating BIG sale headline
     text, entities = render_list(
         items, footer=footer, emoji_slots=slots, brand_emojis=brands,
-        auto_logos=auto_logos, headline=headline, show_stock=show_stock(settings))
+        auto_logos=auto_logos, headline=headline, show_stock=show_stock(settings),
+        layout=layout_mode(settings), names=display_names(settings))
+    if len(text) > 4096:
+        raise SkipCycle("List 4096 characters se badi hai. Compact layout, short names "
+                        "ya kam products select karo.")
     return PostPlan(text=text, entities=entities, items=items,
                     missing=missing, hidden=hidden,
                     logo_counts=logo_source_counts(items, brands, auto_logos),

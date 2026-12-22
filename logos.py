@@ -65,3 +65,16 @@ def with_logos(items, settings):
                             brand_fallback=entry.get("fallback"))
         result.append(item)
     return result
+
+
+LAYOUTS = {"spaced": "Spaced", "compact": "Compact", "stacked": "Two lines"}
+
+
+def layout_mode(settings):
+    mode = display_slots(settings).get("_layout")
+    return mode if isinstance(mode, str) and mode in LAYOUTS else "spaced"
+
+
+def display_names(settings):
+    names = display_slots(settings).get("_names")
+    return dict(names) if isinstance(names, dict) else {}

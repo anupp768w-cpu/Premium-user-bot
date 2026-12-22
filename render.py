@@ -266,7 +266,7 @@ def _render_footer(builder, parts, slots):
 
 def render_list(items, footer=None, emoji_slots=None, brand_emojis=None,
                 store_name="Cuppons Store", auto_logos=True, headline=None,
-                show_stock=True):
+                show_stock=True, layout="spaced", names=None):
     """One premium list post -> (plain_text, entity_dicts)."""
     if not items:
         raise CatalogError("no selected products to post")
@@ -289,8 +289,8 @@ def render_list(items, footer=None, emoji_slots=None, brand_emojis=None,
         b.add(" ")
         b.add(f"{store_name} — Live Prices", bold=True)
     b.add(f"\n{DIVIDER}")
-    for item in items:
-        b.add("\n")
+    for index, item in enumerate(items):
+        b.add("\n" if not index or layout == "compact" else "\n\n")
         # Logo automatic hai, manually kuch set nahi karna padta:
         # manual brand override > store catalog ka animated logo
         # (brand_emoji_id) > brand keyword icon > category icon.
@@ -307,11 +307,11 @@ def render_list(items, footer=None, emoji_slots=None, brand_emojis=None,
             b.add(auto_icon)
         else:
             b.slot(slots, "product")
-        name = strip_urls(item["name"]) or item["key"]
+        name = strip_urls((names or {}).get(item["key"])) or strip_urls(item["name"]) or item["key"]
         sold_out = int(item.get("stock") or 0) <= 0
         b.add(" ")
         b.add(name, strike=sold_out)
-        b.add(" — ")
+        b.add("\n\u2003  " if layout == "stacked" else " — ")
         b.add(f"{format_price(item['usd'])} USDT", bold=True)
         if not show_stock and not sold_out:
             continue

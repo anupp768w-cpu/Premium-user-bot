@@ -34,7 +34,9 @@ jata hai. Changes bina restart agle cycle se apply hote hain.
 🔥 𝗖𝗨𝗣𝗣𝗢𝗡𝗦 𝗦𝗧𝗢𝗥𝗘 🔥
 ──────────────────
 🤖 ChatGPT Plus 1M — 1.615 USDT
+
 ✂️ CapCut Pro 30D — 3.00 USDT
+
 🎵 Spotify 3 Months — 0.50 USDT · ❌ Sold out
 ──────────────────
 Pay via  🟡 Binance Pay  ·  📲 UPI
@@ -116,6 +118,28 @@ post nahi hota — aur panel bot tumhe alert bhejta hai.
 - **Delete previous** default ON: nayi list jaane ke baad purani delete,
   group me sirf latest list. **Edit instead** ON karne par repost ki
   jagah wahi post edit hoga (group upar nahi aayega).
+
+## List ka design aur MUSE AI logo
+
+- **/panel → Layout** mein **Spaced** default hai. Products ke beech ek
+  khaali line aati hai. **Compact** mein extra gap nahi hai. **Two lines**
+  mein price aur stock product ke neeche dikhte hain. **Preview** se
+  bina group mein post kiye check kar sakte ho.
+- **Selected → product ka naam** tap karo. **Top**, **Up** ya **Down** se
+  order badlo. **Short name** se 50 characters tak ka naam rakh sakte ho.
+  **Original** se catalog ka naam wapas aa jayega. Price, stock aur product
+  key same rahenge. Naam badalne se logo matching nahi badlegi.
+- **MUSE AI logo → Telegram custom emoji** mein apna emoji bhejo.
+  Ye option pack publish kiye bina sab MUSE AI plans par apply hota hai.
+  Kisi product ka alag manual logo set hai toh woh sabse pehle lagega.
+- **MUSE AI logo → PNG / JPG upload** private chat mein use karo. Sirf
+  apni ya permitted static image bhejo, maximum 5 MB aur 12 megapixels.
+  Bot 100×100 ki copy banata hai. **Publish & set MUSE logo** tap karne par
+  hi us image ka public Telegram emoji pack banega. Nayi image ka alag
+  pack banega. Same image ka pack reuse ho sakta hai. Confirmation
+  5 minutes mein expire hoti hai. Cancel ke liye `/cancel` bhejo.
+- **Default logo** se MUSE AI override reset hota hai. Telegram par bana
+  public pack delete nahi hota. Sync karne par manual choices safe rehti hain.
 
 ## Stock aur product logos
 

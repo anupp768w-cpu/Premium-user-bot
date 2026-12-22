@@ -19,6 +19,7 @@ bina restart agle cycle se apply hote hain. Secrets sirf env se aate hain.
 import asyncio
 import logging
 import os
+import secrets
 import time
 from datetime import datetime, timedelta, timezone
 
@@ -36,14 +37,14 @@ from telethon.tl.types import (
 )
 
 import panel as panel_mod
-from logo_pack import PackError, sync_pack
+from logo_pack import PackError, prepare_muse_png, publish_muse_logo, sync_pack
 from logos import PACK_EMOJIS, display_slots, with_logos
 from autoemoji import (
     AUTO_PACKS, SLOT_MATCH, logo_counts_text, logo_source_counts, match_auto_slots,
 )
 from catalog import CatalogError, parse_catalog, select_products
 from core import (
-    build_plan, cleared_safety, jitter, merge_settings, run_cycle,
+    build_plan, cleared_safety, jitter, manual_logos, merge_settings, run_cycle,
     safety_status,
 )
 from panel import (
@@ -404,6 +405,12 @@ def _buttons(screen):
 async def build_screen(name, settings, page=0, slot="", key=""):
     if name == "home":
         return panel_mod.home_screen(settings)
+    if name == "muse":
+        return panel_mod.muse_screen(settings)
+    if name == "layout":
+        return panel_mod.layout_screen(settings)
+    if name == "item":
+        return panel_mod.item_screen(settings, panel_state, key)
     if name == "interval":
         return panel_mod.interval_screen(settings)
     if name == "group":
@@ -436,7 +443,7 @@ async def build_screen(name, settings, page=0, slot="", key=""):
             items, _m, _h = select_products(
                 await catalog_cached(), settings.get("selected"))
             info["logo_sources"] = logo_counts_text(logo_source_counts(
-                with_logos(items, settings), normalise_brand_emojis(settings.get("brand_emojis")),
+                with_logos(items, settings), manual_logos(settings, items),
                 settings.get("auto_logos", True) is not False))
         except Exception:
             pass  # status catalog ke bina bhi khulna chahiye
@@ -527,11 +534,80 @@ async def setup_logos(chat_id):
         await control_bot.send_message(chat_id, message, link_preview=False)
 
 
+# At most one small, normalized image is retained for the single admin.
+_muse_pending = {}
+
+
+async def save_muse(entry):
+    slots = display_slots(await load_settings())
+    slots["_muse_logo"] = entry
+    await save_settings({"emoji_slots": slots})
+
+
+async def stage_muse(event):
+    media = event.message.file
+    if (not media or media.mime_type not in ("image/jpeg", "image/png")
+            or not media.size or media.size > 5 * 1024 * 1024):
+        await event.reply("PNG/JPG logo bhejo, maximum 5 MB. Cancel ke liye /cancel.")
+        return
+    try:
+        raw = await event.message.download_media(file=bytes)
+        png = await asyncio.to_thread(prepare_muse_png, raw)
+    except PackError as exc:
+        await event.reply(str(exc))
+        return
+    except Exception:
+        await event.reply("Image load nahi hui. Dobara bhejo ya /cancel karo.")
+        return
+    if panel_state.prompt != "muse_image":
+        return
+    panel_state.prompt = ""
+    _muse_pending.clear()
+    code = secrets.token_hex(8)
+    _muse_pending[code] = png
+    asyncio.get_running_loop().call_later(300, _muse_pending.pop, code, None)
+    await event.reply(
+        "Isi image se ek alag PUBLIC Telegram emoji pack banega. "
+        "Logo aur pack link share ho sakte hain. Sirf apni ya permitted image "
+        "confirm karo. Reset se pack delete nahi hoga. Confirmation 5 min tak valid hai.",
+        buttons=[[Button.inline("✅ Publish & set MUSE logo", f"muse_publish:{code}".encode())],
+                 [Button.inline("Cancel", b"muse")]])
+
+
+async def confirm_muse(event, code):
+    png = _muse_pending.pop(code, None)
+    if not png:
+        await event.answer("Confirmation expire ho gayi. Image dobara bhejo.", alert=True)
+        return
+    await event.answer("MUSE logo bana raha hoon…")
+    try:
+        me = await control_bot.get_me()
+        entry, name = await publish_muse_logo(CONTROL_BOT_TOKEN, ADMIN_ID, me.username, png)
+        await save_muse(entry)
+        message = f"✅ MUSE AI logo saved. https://t.me/addemoji/{name}"
+    except PackError as exc:
+        message = str(exc)
+    except Exception as exc:
+        log.warning("MUSE logo setup failed (%s)", type(exc).__name__)
+        message = "Logo setup complete nahi hua. Wahi image dobara bhejo."
+    await control_bot.send_message(event.chat_id, message, link_preview=False)
+    await show_screen(event.chat_id, "muse", edit_id=event.message_id)
+
+
 async def on_panel_callback(event):
     if not is_admin(event.sender_id, ADMIN_ID):
         await event.answer("Ye panel sirf owner ke liye hai.", alert=True)
         return
     data = event.data.decode(errors="ignore")
+    if data.startswith(("muse_publish:", "prompt:muse_")) and event.chat_id != ADMIN_ID:
+        await event.answer("Control bot ke private chat mein logo set karo.", alert=True)
+        return
+    if data.startswith("muse_publish:"):
+        await confirm_muse(event, data.split(":", 1)[1])
+        return
+    if data != "noop":
+        panel_state.prompt = ""
+        _muse_pending.clear()
     settings = await load_settings()
     transition = apply_callback(data, settings, panel_state)
     if transition.patch:
@@ -580,7 +656,8 @@ async def on_panel_message(event):
     if not is_admin(event.sender_id, ADMIN_ID):
         return  # non-admin bilkul ignore
     text = (event.raw_text or "").strip()
-    if text.lower() in ("/start", "/panel", "/menu"):
+    if text.lower() in ("/start", "/panel", "/menu", "/cancel"):
+        _muse_pending.clear()
         panel_state.prompt = ""
         await show_screen(event.chat_id, "home")
         return
@@ -588,6 +665,21 @@ async def on_panel_message(event):
     if not prompt:
         await event.reply("Panel kholne ke liye /panel bhejo. "
                           "Saara control buttons se hoga.")
+        return
+    if prompt in ("muse_emoji", "muse_image"):
+        if event.chat_id != ADMIN_ID:
+            return
+        if prompt == "muse_image":
+            await stage_muse(event)
+            return
+        entry = extract_custom_emoji(event.raw_text or "", event.message.entities)
+        if not entry:
+            await event.reply("Telegram custom emoji bhejo. Image ke liye /panel → MUSE AI logo → PNG / JPG upload.")
+            return
+        await save_muse(entry)
+        panel_state.prompt = ""
+        await event.reply("✅ MUSE AI custom emoji saved.")
+        await show_screen(event.chat_id, "muse")
         return
     settings = await load_settings()
     # Premium emoji prompts: message entities se document_id capture karo.
@@ -624,7 +716,7 @@ async def on_panel_message(event):
     if transition.notice:
         await event.reply(transition.notice)
     if transition.screen:
-        await show_screen(event.chat_id, transition.screen)
+        await show_screen(event.chat_id, transition.screen, key=transition.key)
 
 
 # ---------- Saved Messages backup commands (user client) ----------
