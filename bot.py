@@ -1,0 +1,630 @@
+"""Cuppons Store group ads userbot - fresh build.
+
+Two Telegram clients, one service:
+  1. User client (Telethon StringSession): posts the premium selected-
+     products list to ONE promotion group. Group post me kabhi inline
+     buttons ya URL nahi jate (user account buttons bhej bhi nahi sakta).
+  2. Control bot (ek NAYA alag BotFather bot, CONTROL_BOT_TOKEN env):
+     inline-button panel sirf ADMIN_ID ke liye. Ye Cuppons Store bot
+     NAHI hai - store bot ka username sirf group list ke footer text me
+     aata hai. Saara control buttons se hota hai - on/off, post now,
+     preview, send test, interval, group, product selection, always-show
+     toggles, footer, delete-previous, premium emoji slots, status.
+
+Settings Supabase `userbot_settings` table me rehte hain; poster loop har
+cycle fresh settings + fresh live catalog padhta hai, isliye panel changes
+bina restart agle cycle se apply hote hain. Secrets sirf env se aate hain.
+"""
+
+import asyncio
+import logging
+import os
+import time
+from datetime import datetime, timedelta, timezone
+
+import httpx
+from telethon import Button, TelegramClient, events
+from telethon.errors import FloodWaitError
+from telethon.sessions import StringSession
+from telethon.tl.functions.messages import GetStickerSetRequest
+from telethon.tl.types import (
+    InputStickerSetShortName, MessageEntityBold, MessageEntityCustomEmoji,
+    MessageEntityItalic, MessageEntityMention, MessageEntityStrike,
+)
+
+import panel as panel_mod
+from autoemoji import (
+    AUTO_PACKS, logo_counts_text, logo_source_counts, match_auto_slots,
+)
+from catalog import CatalogError, parse_catalog, select_products
+from core import build_plan, jitter, merge_settings, run_cycle
+from panel import PanelState, apply_callback, apply_prompt, is_admin, prompt_text
+from render import (
+    EMOJI_SLOTS, extract_custom_emoji, normalise_brand_emojis,
+    normalise_emoji_slots,
+)
+
+log = logging.getLogger("cuppons-userbot")
+IST = timezone(timedelta(hours=5, minutes=30))
+
+
+def _env(name, required=True, default=""):
+    value = os.environ.get(name, default).strip()
+    if required and not value:
+        raise SystemExit(f"Env var {name} set nahi hai. README dekho.")
+    return value
+
+
+API_ID = int(_env("API_ID"))
+API_HASH = _env("API_HASH")
+SESSION_STRING = _env("SESSION_STRING")
+SUPABASE_URL = _env("SUPABASE_URL").rstrip("/")
+SUPABASE_KEY = _env("SUPABASE_KEY")  # service_role
+STORE_API_URL = _env("STORE_API_URL", required=False,
+                     default="https://cupponsstore.shop/w/api/products")
+CONTROL_BOT_TOKEN = _env("CONTROL_BOT_TOKEN", required=False)      # control panel bot
+ADMIN_ID = int(_env("ADMIN_ID", required=False, default="0") or 0)
+PORT = int(os.environ.get("PORT", "10000"))
+
+SETTINGS_URL = f"{SUPABASE_URL}/rest/v1/userbot_settings?id=eq.1"
+SB_HEADERS = {
+    "apikey": SUPABASE_KEY,
+    "Authorization": f"Bearer {SUPABASE_KEY}",
+    "Content-Type": "application/json",
+    "Prefer": "return=representation",
+}
+
+user_client: TelegramClient
+control_bot: TelegramClient | None = None
+http: httpx.AsyncClient
+panel_state = PanelState()
+panel_message_id = None
+info = {"last_fetch": "", "last_post": "", "catalog_at": 0.0,
+        "logo_sources": "", "auto_emoji": ""}
+_auto_emoji_attempt = {"at": 0.0}
+_premium = {"value": False, "at": 0.0}
+_last_alert = {}
+
+
+# ---------- settings (Supabase) ----------
+
+async def load_settings():
+    r = await http.get(SETTINGS_URL + "&select=*", headers=SB_HEADERS)
+    r.raise_for_status()
+    rows = r.json()
+    return merge_settings(rows[0] if rows else {})
+
+
+async def save_settings(patch):
+    if not patch:
+        return
+    r = await http.patch(SETTINGS_URL, headers=SB_HEADERS, json=patch)
+    r.raise_for_status()
+
+
+# ---------- live catalog ----------
+
+async def fetch_products():
+    try:
+        r = await http.get(STORE_API_URL, headers={"Accept": "application/json"})
+        r.raise_for_status()
+        products = parse_catalog(r.json())
+    except CatalogError:
+        raise
+    except Exception as e:
+        info["last_fetch"] = f"FAIL {datetime.now(IST):%d %b %H:%M:%S} IST ({e})"
+        raise CatalogError(f"catalog fetch failed: {type(e).__name__}: {e}") from e
+    info["last_fetch"] = f"OK {datetime.now(IST):%d %b %H:%M:%S} IST"
+    info["catalog_at"] = time.monotonic()
+    panel_state.catalog = products
+    return products
+
+
+async def catalog_cached(max_age=60):
+    if panel_state.catalog and time.monotonic() - info["catalog_at"] < max_age:
+        return panel_state.catalog
+    return await fetch_products()
+
+
+# ---------- entities / premium ----------
+
+async def user_is_premium():
+    if time.monotonic() - _premium["at"] < 3600:
+        return _premium["value"]
+    try:
+        value = bool(getattr(await user_client.get_me(), "premium", False))
+    except Exception as e:
+        log.warning("premium check failed: %r", e)
+        value = False
+    _premium.update(value=value, at=time.monotonic())
+    return value
+
+
+def _pack_documents(result):
+    """StickerSet result -> [{"id", "alt"}]. Alt document attribute se,
+    warna packs ke emoticon mapping se."""
+    alt_by_id = {}
+    for pack in getattr(result, "packs", None) or []:
+        emoticon = getattr(pack, "emoticon", "") or ""
+        for doc_id in getattr(pack, "documents", None) or []:
+            alt_by_id.setdefault(int(doc_id), emoticon)
+    docs = []
+    for doc in getattr(result, "documents", None) or []:
+        alt = ""
+        for attr in getattr(doc, "attributes", None) or []:
+            alt = getattr(attr, "alt", "") or alt
+            if alt:
+                break
+        docs.append({"id": int(doc.id),
+                     "alt": alt or alt_by_id.get(int(doc.id), "")})
+    return docs
+
+
+async def fetch_auto_emoji_slots(force=False):
+    """Premium slot emojis known packs se AUTOMATIC laao aur cache karo.
+
+    Anup ko manually kuch set nahi karna padta. Cache settings me rehta
+    hai (auto_emoji_slots), isliye har cycle fetch nahi hota. Koi bhi
+    failure (pack na mile, Premium na ho, network) -> unicode fallback,
+    poster loop kabhi crash nahi hota. Return cached/fetched slots.
+    """
+    try:
+        settings = await load_settings()
+        cached = normalise_emoji_slots(settings.get("auto_emoji_slots"))
+        if cached and not force:
+            return cached
+        if not force and time.monotonic() - _auto_emoji_attempt["at"] < 3600:
+            return cached
+        _auto_emoji_attempt["at"] = time.monotonic()
+        pack_documents = {}
+        for pack in AUTO_PACKS:
+            try:
+                result = await user_client(GetStickerSetRequest(
+                    stickerset=InputStickerSetShortName(short_name=pack),
+                    hash=0))
+                pack_documents[pack] = _pack_documents(result)
+            except FloodWaitError as e:
+                # Emoji fetch poster ko kabhi na roke - jo mila wahi use
+                # karo, baaki unicode fallback.
+                log.warning("emoji pack FloodWait %ss, auto-fetch roka",
+                            e.seconds)
+                break
+            except Exception as e:
+                log.warning("emoji pack %s fetch fail: %r", pack, e)
+        slots = match_auto_slots(pack_documents)
+        if slots:
+            await save_settings({"auto_emoji_slots": slots})
+            info["auto_emoji"] = (
+                f"auto slots {len(slots)}/{len(EMOJI_SLOTS)} "
+                f"({datetime.now(IST):%d %b %H:%M} IST)")
+            log.info("auto premium emoji slots mile: %s", sorted(slots))
+            return slots
+        info["auto_emoji"] = "auto slots nahi mile - unicode fallback"
+        return cached
+    except Exception as e:
+        log.warning("auto emoji fetch fail, unicode fallback: %r", e)
+        info["auto_emoji"] = "auto-fetch fail - unicode fallback"
+        return {}
+
+
+_ENTITY_TYPES = {"bold": MessageEntityBold, "italic": MessageEntityItalic,
+                 "strike": MessageEntityStrike, "mention": MessageEntityMention}
+
+
+def to_telethon_entities(entities, include_custom):
+    out = []
+    for e in entities or []:
+        if e["type"] == "custom_emoji":
+            if include_custom:
+                out.append(MessageEntityCustomEmoji(
+                    e["offset"], e["length"], int(e["document_id"])))
+        elif e["type"] in _ENTITY_TYPES:
+            out.append(_ENTITY_TYPES[e["type"]](e["offset"], e["length"]))
+    return out
+
+
+async def send_plan(client, target, plan):
+    """Exact premium list bhejo. Custom emoji reject ho to unicode fallback."""
+    premium = await user_is_premium()
+    entities = to_telethon_entities(plan.entities, premium)
+    try:
+        return await client.send_message(
+            target, plan.text, parse_mode=None,
+            formatting_entities=entities, link_preview=False)
+    except FloodWaitError:
+        raise
+    except Exception:
+        if not any(e["type"] == "custom_emoji" for e in plan.entities):
+            raise
+        log.warning("custom emoji send fail, unicode fallback bhej raha hu")
+        return await client.send_message(
+            target, plan.text, parse_mode=None,
+            formatting_entities=to_telethon_entities(plan.entities, False),
+            link_preview=False)
+
+
+# ---------- poster ----------
+
+class GroupSender:
+    """run_cycle ka sender: group post, bina buttons, bina URL."""
+
+    def __init__(self, settings):
+        self.settings = settings
+        self._target = None
+
+    async def _entity(self):
+        if self._target is None:
+            raw = self.settings["group_target"].strip()
+            self._target = await user_client.get_entity(
+                int(raw) if raw.lstrip("-").isdigit() else raw)
+        return self._target
+
+    async def send(self, plan):
+        msg = await send_plan(user_client, await self._entity(), plan)
+        return msg.id
+
+    async def edit(self, message_id, plan):
+        premium = await user_is_premium()
+        msg = await user_client.edit_message(
+            await self._entity(), message_id, plan.text, parse_mode=None,
+            formatting_entities=to_telethon_entities(plan.entities, premium),
+            link_preview=False)
+        return msg.id
+
+    async def delete(self, message_id):
+        await user_client.delete_messages(await self._entity(), [message_id])
+
+
+async def alert(text):
+    """Owner ko alert (10 min throttle per message), panel bot se warna
+    Saved Messages se."""
+    now = time.monotonic()
+    if now - _last_alert.get(text[:80], -9999) < 600:
+        return
+    _last_alert[text[:80]] = now
+    try:
+        if control_bot is not None and ADMIN_ID:
+            await control_bot.send_message(ADMIN_ID, f"⚠️ {text}")
+        else:
+            await user_client.send_message("me", f"⚠️ {text}")
+    except Exception as e:
+        log.warning("alert fail: %r", e)
+
+
+async def do_cycle(force=False):
+    settings = await load_settings()
+    if not normalise_emoji_slots(settings.get("auto_emoji_slots")):
+        # Pehli zaroorat par automatic fetch (throttled, fail = unicode).
+        await fetch_auto_emoji_slots()
+        settings = await load_settings()
+    message_id = await run_cycle(
+        settings, fetch_products, GroupSender(settings), alert,
+        save_state=lambda last: save_settings({"last_posted": last}),
+        force=force)
+    if message_id:
+        info["last_post"] = f"{datetime.now(IST):%d %b %H:%M:%S} IST"
+    return message_id
+
+
+async def poster_loop():
+    while True:
+        try:
+            settings = await load_settings()
+            if settings.get("enabled"):
+                await do_cycle()
+                await asyncio.sleep(settings["interval_seconds"] + jitter(settings))
+            else:
+                await asyncio.sleep(5)
+        except FloodWaitError as e:
+            log.warning("FloodWait %ss", e.seconds)
+            await alert(f"FloodWait: Telegram ne {e.seconds} sec rok diya. "
+                        "Interval badha kar dekho.")
+            await asyncio.sleep(e.seconds + 1)
+        except Exception as e:
+            log.exception("poster loop error")
+            await alert(f"Poster error: {type(e).__name__}: {e}")
+            await asyncio.sleep(30)
+
+
+# ---------- control panel (companion bot) ----------
+
+def _buttons(screen):
+    return [[Button.inline(label, data.encode()) for label, data in row]
+            for row in screen.buttons]
+
+
+async def build_screen(name, settings, page=0, slot="", key=""):
+    if name == "home":
+        return panel_mod.home_screen(settings)
+    if name == "interval":
+        return panel_mod.interval_screen(settings)
+    if name == "group":
+        return panel_mod.group_screen(settings)
+    if name == "footer":
+        return panel_mod.footer_screen(settings)
+    if name == "products":
+        return panel_mod.products_screen(
+            await catalog_cached(), settings, panel_state, page)
+    if name == "selected":
+        try:
+            by_key = {p["key"]: p for p in await catalog_cached()}
+        except CatalogError:
+            by_key = {}
+        return panel_mod.selected_screen(settings, panel_state, page, by_key)
+    if name == "emojis":
+        return panel_mod.emojis_screen(settings)
+    if name == "emoji_slot":
+        return panel_mod.emoji_slot_screen(settings, slot)
+    if name == "brand_list":
+        return panel_mod.brand_list_screen(settings, panel_state, page)
+    if name == "brand":
+        return panel_mod.brand_screen(settings, panel_state, key)
+    if name == "status":
+        try:
+            items, _m, _h = select_products(
+                await catalog_cached(), settings.get("selected"))
+            info["logo_sources"] = logo_counts_text(logo_source_counts(
+                items, normalise_brand_emojis(settings.get("brand_emojis")),
+                settings.get("auto_logos", True) is not False))
+        except Exception:
+            pass  # status catalog ke bina bhi khulna chahiye
+        return panel_mod.status_screen(settings, info)
+    return panel_mod.home_screen(settings)
+
+
+async def show_screen(chat_id, name, page=0, slot="", key="", edit_id=None):
+    global panel_message_id
+    settings = await load_settings()
+    try:
+        screen = await build_screen(name, settings, page, slot, key)
+    except CatalogError as e:
+        screen = panel_mod.Screen(
+            f"❌ Live catalog nahi mila: {e}\nPurana price nahi dikhayenge.",
+            [[("🔄 Dobara try", "home")]])
+    if edit_id:
+        try:
+            msg = await control_bot.edit_message(
+                chat_id, edit_id, screen.text, buttons=_buttons(screen))
+            panel_message_id = msg.id
+            return msg
+        except Exception:
+            pass  # edit fail (same content / purana message) -> naya bhejo
+    msg = await control_bot.send_message(
+        chat_id, screen.text, buttons=_buttons(screen))
+    panel_message_id = msg.id
+    return msg
+
+
+async def send_preview(chat_id, test=False):
+    """Preview / Send Test: exact list admin chat me. Group me kuch nahi
+    jata aur list me buttons/URL kabhi nahi hote."""
+    settings = await load_settings()
+    if not normalise_emoji_slots(settings.get("auto_emoji_slots")):
+        await fetch_auto_emoji_slots()
+        settings = await load_settings()
+    try:
+        plan = build_plan(settings, await fetch_products())
+        info["logo_sources"] = logo_counts_text(plan.logo_counts)
+    except Exception as e:
+        await control_bot.send_message(chat_id, f"❌ Preview nahi bana: {e}")
+        return
+    await control_bot.send_message(
+        chat_id, "🧪 Send Test — group me bilkul aisa jayega (bina buttons, bina URL):"
+        if test else "👁 Preview — group me bilkul aisa jayega:")
+    await send_plan(control_bot, chat_id, plan)
+
+
+async def on_panel_callback(event):
+    if not is_admin(event.sender_id, ADMIN_ID):
+        await event.answer("Ye panel sirf owner ke liye hai.", alert=True)
+        return
+    data = event.data.decode(errors="ignore")
+    settings = await load_settings()
+    transition = apply_callback(data, settings, panel_state)
+    if transition.patch:
+        await save_settings(transition.patch)
+        settings = await load_settings()
+    await event.answer(transition.notice or None)
+    if transition.prompt:
+        panel_state.prompt = transition.prompt
+        await control_bot.send_message(event.chat_id, prompt_text(transition.prompt))
+        return
+    if transition.action == "post_now":
+        try:
+            message_id = await do_cycle(force=True)
+            note = ("✅ List post gaya." if message_id
+                    else "❌ Post nahi gaya — alert/preview dekho.")
+        except FloodWaitError as e:
+            note = f"⏳ FloodWait {e.seconds}s — Telegram ne rok diya."
+        await control_bot.send_message(event.chat_id, note)
+    elif transition.action in ("preview", "send_test"):
+        await send_preview(event.chat_id, test=transition.action == "send_test")
+    elif transition.action == "auto_emojis":
+        slots = await fetch_auto_emoji_slots(force=True)
+        await control_bot.send_message(
+            event.chat_id,
+            f"🔄 Auto premium emojis: {len(slots)}/{len(EMOJI_SLOTS)} slots "
+            "packs se mil gaye, cache ho gaye. Manual override wale slots "
+            "waise hi rahenge."
+            if slots else
+            "⚠️ Auto premium emojis nahi mile (pack/Premium check karo) — "
+            "unicode emoji fallback chalega, poster rukega nahi.")
+    if transition.screen:
+        await show_screen(event.chat_id, transition.screen,
+                          page=transition.page, slot=transition.slot,
+                          key=transition.key, edit_id=event.message_id)
+
+
+async def on_panel_message(event):
+    if not is_admin(event.sender_id, ADMIN_ID):
+        return  # non-admin bilkul ignore
+    text = (event.raw_text or "").strip()
+    if text.lower() in ("/start", "/panel", "/menu"):
+        panel_state.prompt = ""
+        await show_screen(event.chat_id, "home")
+        return
+    prompt = panel_state.prompt
+    if not prompt:
+        await event.reply("Panel kholne ke liye /panel bhejo. "
+                          "Saara control buttons se hoga.")
+        return
+    settings = await load_settings()
+    # Premium emoji prompts: message entities se document_id capture karo.
+    if prompt.startswith(("emoji:", "brand:")):
+        entry = extract_custom_emoji(event.raw_text or "",
+                                     event.message.entities)
+        if not entry:
+            await event.reply("❌ Premium emoji nahi mila. Apne Telegram "
+                              "Premium account se premium emoji wala message "
+                              "bhejo (normal unicode emoji se nahi chalega).")
+            return
+        if prompt.startswith("emoji:"):
+            slot = prompt[6:]
+            slots = normalise_emoji_slots(settings.get("emoji_slots"))
+            slots[slot] = entry
+            await save_settings({"emoji_slots": slots})
+            panel_state.prompt = ""
+            await event.reply(f"⭐ {slot} premium emoji set ✅")
+            await show_screen(event.chat_id, "emojis")
+        else:
+            key = panel_state.resolve(prompt[6:])
+            brands = normalise_brand_emojis(settings.get("brand_emojis"))
+            if key:
+                brands[key] = entry
+                await save_settings({"brand_emojis": brands})
+            panel_state.prompt = ""
+            await event.reply(f"🏷 {key} ka brand emoji set ✅")
+            await show_screen(event.chat_id, "brand_list")
+        return
+    transition = apply_prompt(prompt, text, settings, panel_state)
+    panel_state.prompt = ""
+    if transition.patch:
+        await save_settings(transition.patch)
+    if transition.notice:
+        await event.reply(transition.notice)
+    if transition.screen:
+        await show_screen(event.chat_id, transition.screen)
+
+
+# ---------- Saved Messages backup commands (user client) ----------
+
+async def on_saved_command(event):
+    text = (event.raw_text or "").strip()
+    if not text.startswith("/"):
+        return
+    parts = text.split(maxsplit=1)
+    cmd = parts[0].lower()
+    arg = parts[1].strip() if len(parts) > 1 else ""
+    try:
+        if cmd == "/on":
+            await save_settings({"enabled": True})
+            await event.reply("Poster ON ▶️ (panel se bhi control hota hai)")
+        elif cmd == "/off":
+            await save_settings({"enabled": False})
+            await event.reply("Poster OFF ⏹")
+        elif cmd == "/postnow":
+            message_id = await do_cycle(force=True)
+            await event.reply("✅ List post gaya." if message_id
+                              else "❌ Post nahi gaya — alert dekho.")
+        elif cmd in ("/preview", "/test", "/catalog"):
+            settings = await load_settings()
+            plan = build_plan(settings, await fetch_products())
+            await event.reply("👁 Preview (group me aisa jayega, bina buttons/URL):")
+            await send_plan(user_client, "me", plan)
+        elif cmd == "/status":
+            settings = await load_settings()
+            screen = panel_mod.status_screen(settings, info)
+            await event.reply(screen.text)
+        elif cmd == "/setemoji" and arg:
+            slot = arg.split()[0].lower().replace("-", "_")
+            entry = extract_custom_emoji(event.raw_text or "",
+                                         event.message.entities)
+            if slot not in EMOJI_SLOTS or not entry:
+                await event.reply("Use: /setemoji <slot> <premium emoji>\n"
+                                  f"Slots: {', '.join(EMOJI_SLOTS)}")
+                return
+            settings = await load_settings()
+            slots = normalise_emoji_slots(settings.get("emoji_slots"))
+            slots[slot] = entry
+            await save_settings({"emoji_slots": slots})
+            await event.reply(f"⭐ {slot} premium emoji set ✅")
+        elif cmd == "/setbrandemoji" and arg:
+            key = arg.split()[0]
+            entry = extract_custom_emoji(event.raw_text or "",
+                                         event.message.entities)
+            if not entry:
+                await event.reply("Use: /setbrandemoji <product_key> <premium emoji>")
+                return
+            settings = await load_settings()
+            brands = normalise_brand_emojis(settings.get("brand_emojis"))
+            brands[key] = entry
+            await save_settings({"brand_emojis": brands})
+            await event.reply(f"🏷 {key} ka brand emoji set ✅")
+        elif cmd == "/autoemojis":
+            slots = await fetch_auto_emoji_slots(force=True)
+            await event.reply(
+                f"🔄 Auto premium emojis: {len(slots)}/{len(EMOJI_SLOTS)} "
+                "slots cache ho gaye." if slots else
+                "⚠️ Auto premium emojis nahi mile — unicode fallback chalega.")
+        elif cmd == "/help":
+            await event.reply(
+                "Asli control inline-button panel me hai (control bot ko "
+                "/panel bhejo).\nSaved Messages backup: /on /off /postnow "
+                "/preview /test /status\n"
+                "/setemoji <slot> <premium emoji>\n"
+                "/setbrandemoji <key> <premium emoji>")
+    except FloodWaitError as e:
+        await event.reply(f"⏳ FloodWait {e.seconds}s")
+    except Exception as e:
+        await event.reply(f"❌ Error: {type(e).__name__}: {e}")
+
+
+# ---------- health + main ----------
+
+async def _health(reader, writer):
+    try:
+        await reader.read(1024)
+        writer.write(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok")
+        await writer.drain()
+    finally:
+        writer.close()
+
+
+async def main():
+    global user_client, control_bot, http
+    logging.basicConfig(level=logging.INFO,
+                        format="%(asctime)s %(levelname)s %(message)s")
+    http = httpx.AsyncClient(timeout=20)
+    user_client = TelegramClient(StringSession(SESSION_STRING), API_ID, API_HASH)
+    await user_client.connect()
+    if not await user_client.is_user_authorized():
+        raise SystemExit("SESSION_STRING authorized nahi hai. "
+                         "generate_session.py se naya banao.")
+    me = await user_client.get_me()
+    log.info("user client ready (premium=%s)", getattr(me, "premium", False))
+    user_client.add_event_handler(
+        on_saved_command, events.NewMessage(chats="me", outgoing=True))
+
+    tasks = [asyncio.create_task(poster_loop()),
+             # Startup par premium slots automatic (background, poster
+             # block nahi hota; fail ho to unicode fallback).
+             asyncio.create_task(fetch_auto_emoji_slots()),
+             asyncio.create_task(user_client.run_until_disconnected())]
+    if CONTROL_BOT_TOKEN and ADMIN_ID:
+        control_bot = TelegramClient(StringSession(), API_ID, API_HASH)
+        await control_bot.start(bot_token=CONTROL_BOT_TOKEN)
+        control_bot.add_event_handler(on_panel_callback, events.CallbackQuery())
+        control_bot.add_event_handler(on_panel_message, events.NewMessage())
+        tasks.append(asyncio.create_task(control_bot.run_until_disconnected()))
+        log.info("control panel bot ready (admin only)")
+        await alert("🎛️ Userbot chal gaya. Panel kholne ke liye /panel bhejo.")
+    else:
+        log.warning("CONTROL_BOT_TOKEN/ADMIN_ID set nahi hai - inline panel band hai, "
+                    "Saved Messages commands chalenge.")
+    server = await asyncio.start_server(_health, "0.0.0.0", PORT)
+    async with server, http:
+        await asyncio.gather(*tasks)
+
+
+if __name__ == "__main__":
+    asyncio.run(main())

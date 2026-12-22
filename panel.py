@@ -1,0 +1,459 @@
+"""Inline-button control panel logic (pure, mock-testable).
+
+A Telegram *user* account cannot send inline keyboards - not even in
+Saved Messages. So the panel lives in a companion BotFather bot
+(bot.py wires it); this module only builds screens and computes
+settings transitions. Buttons are (label, callback_data) pairs;
+callback_data stays well under Telegram's 64-byte limit by mapping
+product keys through short hashes kept in PanelState.key_map.
+"""
+
+import hashlib
+import re
+from dataclasses import dataclass, field
+
+from catalog import format_price, normalise_selection, stock_label, toggle_always, toggle_selection
+from core import MIN_INTERVAL
+from render import EMOJI_SLOTS, FOOTER_MODES, normalise_brand_emojis, normalise_emoji_slots
+
+PAGE_SIZE = 8
+INTERVAL_PRESETS = (30, 60, 120, 300)
+
+
+def is_admin(user_id, admin_id):
+    try:
+        return int(user_id) == int(admin_id) and int(admin_id) > 0
+    except (TypeError, ValueError):
+        return False
+
+
+@dataclass
+class Screen:
+    text: str
+    buttons: list = field(default_factory=list)  # rows of (label, data)
+
+
+@dataclass
+class PanelState:
+    """Per-admin panel session (memory only; settings live in Supabase)."""
+    key_map: dict = field(default_factory=dict)   # hash -> product key
+    prompt: str = ""                              # pending text prompt kind
+    catalog: list = field(default_factory=list)   # last fetched products
+
+    def key_token(self, key):
+        token = hashlib.sha1(key.encode()).hexdigest()[:10]
+        self.key_map[token] = key
+        return token
+
+    def resolve(self, token):
+        return self.key_map.get(token)
+
+
+def _back():
+    return [("⬅️ Back", "home")]
+
+
+def home_screen(settings, status_line=""):
+    enabled = bool(settings.get("enabled"))
+    selected = normalise_selection(settings.get("selected"))
+    text = (
+        "🎛️ Cuppons Store — Userbot Control\n"
+        f"Status: {'▶️ ON' if enabled else '⏹ OFF'} · "
+        f"har {settings.get('interval_seconds', 30)} sec\n"
+        f"Group: {settings.get('group_target') or '(set nahi hai)'}\n"
+        f"Selected: {len(selected)} products · "
+        f"Footer: {settings.get('footer_mode') or 'bot'} "
+        f"(@{settings.get('bot_username') or 'TheCupponsStoreBot'})"
+        + (f"\n{status_line}" if status_line else "")
+    )
+    buttons = [
+        [("⏹ Off karo" if enabled else "▶️ On karo", "toggle_on"),
+         ("🚀 Post now", "post_now")],
+        [("👁 Preview", "preview"), ("🧪 Send Test", "send_test")],
+        [("🛍 Products select", "products:0"), ("📌 Selected", "selected:0")],
+        [("⏱ Interval", "interval"), ("📊 Status", "status")],
+        [("👥 Group", "group"), ("📝 Footer", "footer")],
+        [("⭐ Premium emojis", "emojis"), ("🔄 Refresh", "home")],
+        [(f"🗑 Delete previous: {'ON' if settings.get('delete_previous', True) else 'OFF'}",
+          "toggle_delete"),
+         (f"✏️ Edit instead: {'ON' if settings.get('edit_instead') else 'OFF'}",
+          "toggle_edit")],
+    ]
+    return Screen(text, buttons)
+
+
+def interval_screen(settings):
+    current = settings.get("interval_seconds", 30)
+    rows = [[(f"{'✅ ' if current == sec else ''}{sec} sec", f"interval:{sec}")
+             for sec in INTERVAL_PRESETS[:2]],
+            [(f"{'✅ ' if current == sec else ''}{sec // 60} min", f"interval:{sec}")
+             for sec in INTERVAL_PRESETS[2:]],
+            [("✍️ Custom seconds", "prompt:interval")],
+            _back()]
+    return Screen(f"⏱ Interval: har {current} sec me ek list post\n"
+                  "⚠️ 30 sec aggressive hai - flood/restriction risk. "
+                  "Delete-previous ON rakho.", rows)
+
+
+def group_screen(settings):
+    return Screen(
+        f"👥 Promotion group: {settings.get('group_target') or '(set nahi hai)'}\n"
+        "Ek hi group me post jayega, jahan promotion allowed hai.",
+        [[("✍️ Group set karo", "prompt:group")],
+         [("🗑 Group hatao", "group_clear")],
+         _back()])
+
+
+def footer_screen(settings):
+    mode = settings.get("footer_mode") or "bot"
+    labels = {"bot": "🤖 Bot username", "own": "👤 Mera username",
+              "bio": "🔗 Link in bio", "custom": "✍️ Custom text",
+              "none": "🚫 Footer nahi"}
+    rows = [[(f"{'✅ ' if mode == m else ''}{labels[m]}", f"footer:{m}")]
+            for m in FOOTER_MODES]
+    rows += [[("Bot username set", "prompt:bot_username"),
+              ("Mera username set", "prompt:own_username")],
+             [("Custom footer text set", "prompt:footer_text")],
+             _back()]
+    return Screen(
+        "📝 Footer (group me URL nahi jata)\n"
+        f"Mode: {mode} · Bot: @{settings.get('bot_username') or 'TheCupponsStoreBot'}"
+        f" · Mera: @{settings.get('own_username') or '(set nahi)'}"
+        f"\nCustom: {settings.get('footer_text') or '(khaali)'}", rows)
+
+
+def products_screen(products, settings, state, page=0):
+    """Live catalog, tap = select/unselect. Sorted in-stock first."""
+    selected = {e["key"]: e["always"]
+                for e in normalise_selection(settings.get("selected"))}
+    rows_sorted = sorted(products, key=lambda p: (
+        p["stock"] <= 0, p["category"].lower(), p["name"].lower()))
+    pages = max(1, (len(rows_sorted) + PAGE_SIZE - 1) // PAGE_SIZE)
+    page = min(max(page, 0), pages - 1)
+    buttons = []
+    for p in rows_sorted[page * PAGE_SIZE:(page + 1) * PAGE_SIZE]:
+        mark = "✅" if p["key"] in selected else "⬜"
+        label = (f"{mark} {p['name'][:34]} — {format_price(p['usd'])} USDT"
+                 f" · {stock_label(p['stock'])}")
+        buttons.append([(label, f"toggle:{state.key_token(p['key'])}:{page}")])
+    nav = []
+    if page > 0:
+        nav.append(("⬅️ Prev", f"products:{page - 1}"))
+    nav.append((f"{page + 1}/{pages}", "noop"))
+    if page < pages - 1:
+        nav.append(("Next ➡️", f"products:{page + 1}"))
+    buttons += [nav, [("📌 Selected dekho", "selected:0")], _back()]
+    return Screen(
+        f"🛍 Products select karo (tap = select/unselect)\n"
+        f"Selected: {len(selected)} · live price/stock", buttons)
+
+
+def selected_screen(settings, state, page=0, catalog_by_key=None):
+    entries = normalise_selection(settings.get("selected"))
+    if not entries:
+        return Screen("📌 Koi product select nahi hai.\n"
+                      "Products screen se tap karke select karo.",
+                      [[("🛍 Products", "products:0")], _back()])
+    pages = max(1, (len(entries) + PAGE_SIZE - 1) // PAGE_SIZE)
+    page = min(max(page, 0), pages - 1)
+    buttons = []
+    for entry in entries[page * PAGE_SIZE:(page + 1) * PAGE_SIZE]:
+        key = entry["key"]
+        product = (catalog_by_key or {}).get(key)
+        name = product["name"][:30] if product else key
+        live = (f"{format_price(product['usd'])} USDT · {stock_label(product['stock'])}"
+                if product else "catalog me nahi")
+        token = state.key_token(key)
+        buttons.append([(f"{name} — {live}", "noop")])
+        buttons.append([
+            (f"{'✅' if entry['always'] else '⬜'} Sold out bhi dikhe",
+             f"always:{token}:{page}"),
+            ("❌ Hatao", f"toggle:{token}:{page}:selected"),
+        ])
+    nav = []
+    if page > 0:
+        nav.append(("⬅️ Prev", f"selected:{page - 1}"))
+    nav.append((f"{page + 1}/{pages}", "noop"))
+    if page < pages - 1:
+        nav.append(("Next ➡️", f"selected:{page + 1}"))
+    buttons += [nav, _back()]
+    return Screen(
+        "📌 Selected products (list isi order me jayegi)\n"
+        "Sold out bhi dikhe ON = stock 0 par bhi list me rahega;\n"
+        "OFF = stock 0 par hide, restock par automatic wapas.", buttons)
+
+
+def emojis_screen(settings):
+    slots = normalise_emoji_slots(settings.get("emoji_slots"))
+    auto = normalise_emoji_slots(settings.get("auto_emoji_slots"))
+    brands = normalise_brand_emojis(settings.get("brand_emojis"))
+    auto_logos = settings.get("auto_logos", True) is not False
+    rows = [[("🔄 Auto Premium Emojis (packs se refresh)", "auto_emojis")],
+            [(f"🏷 Auto Logos: {'ON' if auto_logos else 'OFF'}",
+              "toggle_auto_logos")]]
+    rows += [[(f"{'⭐' if slot in slots else '🤖' if slot in auto else '⬜'}"
+               f" {slot} {fallback}", f"emoji_slot:{slot}")]
+             for slot, fallback in EMOJI_SLOTS.items()]
+    rows += [[(f"🏷 Brand emoji per product ({len(brands)} manual set)",
+               "brand_list")],
+             _back()]
+    return Screen(
+        "⭐ Premium emojis + product logos — sab automatic hai\n"
+        f"Auto slots: {len(auto)}/{len(EMOJI_SLOTS)} packs se mile · "
+        f"manual override: {len(slots)} (⭐ manual, 🤖 auto)\n"
+        "Product logo bhi automatic aata hai (store logo / brand icon); "
+        "manually kuch set karna zaroori nahi, chaaho to slot tap karke "
+        "apna premium emoji override kar sakte ho. Account par Telegram "
+        "Premium hona chahiye, warna saaf unicode emoji/icon dikhega.",
+        rows)
+
+
+def emoji_slot_screen(settings, slot):
+    slots = normalise_emoji_slots(settings.get("emoji_slots"))
+    current = slots.get(slot)
+    return Screen(
+        f"⭐ Slot: {slot} (fallback {EMOJI_SLOTS[slot]})\n"
+        f"Status: {'premium emoji set hai' if current else 'set nahi hai'}",
+        [[("✍️ Premium emoji bhejo", f"prompt:emoji:{slot}")],
+         [("🗑 Clear karo", f"emoji_clear:{slot}")],
+         [("⬅️ Emojis", "emojis")]])
+
+
+def brand_list_screen(settings, state, page=0):
+    entries = normalise_selection(settings.get("selected"))
+    brands = normalise_brand_emojis(settings.get("brand_emojis"))
+    if not entries:
+        return Screen("🏷 Pehle Products se product select karo, "
+                      "phir uska brand emoji set hoga.",
+                      [[("🛍 Products", "products:0")],
+                       [("⬅️ Emojis", "emojis")]])
+    pages = max(1, (len(entries) + PAGE_SIZE - 1) // PAGE_SIZE)
+    page = min(max(page, 0), pages - 1)
+    buttons = [[(f"{'⭐' if e['key'] in brands else '⬜'} {e['key']}",
+                 f"brand:{state.key_token(e['key'])}")]
+               for e in entries[page * PAGE_SIZE:(page + 1) * PAGE_SIZE]]
+    nav = []
+    if page > 0:
+        nav.append(("⬅️ Prev", f"brand_list:{page - 1}"))
+    nav.append((f"{page + 1}/{pages}", "noop"))
+    if page < pages - 1:
+        nav.append(("Next ➡️", f"brand_list:{page + 1}"))
+    buttons += [nav, [("⬅️ Emojis", "emojis")]]
+    return Screen("🏷 Product tap karo, phir uska premium brand emoji "
+                  "bhej do. Woh product ke naam se pehle automatic aayega.",
+                  buttons)
+
+
+def brand_screen(settings, state, key):
+    brands = normalise_brand_emojis(settings.get("brand_emojis"))
+    token = state.key_token(key)
+    return Screen(
+        f"🏷 Brand emoji: {key}\n"
+        f"Status: {'set hai' if key in brands else 'set nahi hai'}",
+        [[("✍️ Premium emoji bhejo", f"prompt:brand:{token}")],
+         [("🗑 Clear karo", f"brand_clear:{token}")],
+         [("⬅️ Brand list", "brand_list")]])
+
+
+def status_screen(settings, info):
+    selected = normalise_selection(settings.get("selected"))
+    last_posted = settings.get("last_posted") or {}
+    text = (
+        "📊 Status\n"
+        f"Poster: {'ON' if settings.get('enabled') else 'OFF'} · "
+        f"har {settings.get('interval_seconds', 30)} sec\n"
+        f"Group: {settings.get('group_target') or '(set nahi)'}\n"
+        f"Selected: {len(selected)} products\n"
+        f"Footer: {settings.get('footer_mode') or 'bot'} "
+        f"(@{settings.get('bot_username') or 'TheCupponsStoreBot'})\n"
+        f"Delete previous: {settings.get('delete_previous', True)} · "
+        f"Edit instead: {settings.get('edit_instead', False)}\n"
+        f"Auto logos: {'ON' if settings.get('auto_logos', True) is not False else 'OFF'}"
+        f" · logo sources: {info.get('logo_sources') or 'preview/post ke baad'}\n"
+        f"Premium slots: auto "
+        f"{len(normalise_emoji_slots(settings.get('auto_emoji_slots')))} · "
+        f"manual {len(normalise_emoji_slots(settings.get('emoji_slots')))}"
+        f" · {info.get('auto_emoji') or 'auto-fetch startup par hota hai'}\n"
+        f"Last post: {info.get('last_post') or 'abhi tak nahi'}\n"
+        f"Last catalog fetch: {info.get('last_fetch') or 'kabhi nahi'}"
+    )
+    return Screen(text, [[("🔄 Refresh", "status")], _back()])
+
+
+# ---------- transitions: callback / prompt -> settings patch ----------
+
+@dataclass
+class Transition:
+    patch: dict = field(default_factory=dict)   # Supabase settings update
+    screen: str = "home"                        # next screen name
+    page: int = 0
+    prompt: str = ""                            # pending text prompt kind
+    action: str = ""                            # post_now / preview / ""
+    notice: str = ""                            # callback toast text
+    slot: str = ""
+    key: str = ""
+
+
+def apply_callback(data, settings, state):
+    """Button tap -> Transition. Pure: caller saves patch, shows screen."""
+    data = str(data or "")
+    if data == "noop":
+        return Transition(screen="", notice="")
+    if data == "home":
+        return Transition(screen="home")
+    if data == "toggle_on":
+        on = not settings.get("enabled")
+        return Transition(patch={"enabled": on}, screen="home",
+                          notice="Poster ON ▶️" if on else "Poster OFF ⏹")
+    if data == "toggle_delete":
+        value = not settings.get("delete_previous", True)
+        return Transition(patch={"delete_previous": value}, screen="home",
+                          notice=f"Delete previous: {'ON' if value else 'OFF'}")
+    if data == "toggle_edit":
+        value = not settings.get("edit_instead", False)
+        return Transition(patch={"edit_instead": value}, screen="home",
+                          notice=f"Edit instead: {'ON' if value else 'OFF'}")
+    if data == "post_now":
+        return Transition(screen="home", action="post_now")
+    if data == "preview":
+        return Transition(screen="home", action="preview")
+    if data == "send_test":
+        # Exact list admin chat me test ke roop me; group me kuch nahi jata,
+        # aur group post me kabhi buttons/URL nahi hote.
+        return Transition(screen="home", action="send_test")
+    if data == "interval":
+        return Transition(screen="interval")
+    if data.startswith("interval:"):
+        sec = max(int(data.split(":", 1)[1]), MIN_INTERVAL)
+        return Transition(patch={"interval_seconds": sec}, screen="interval",
+                          notice=f"Interval: {sec} sec")
+    if data == "group":
+        return Transition(screen="group")
+    if data == "group_clear":
+        return Transition(patch={"group_target": ""}, screen="group",
+                          notice="Group hata diya")
+    if data == "footer":
+        return Transition(screen="footer")
+    if data.startswith("footer:"):
+        mode = data.split(":", 1)[1]
+        if mode not in FOOTER_MODES:
+            return Transition(screen="footer", notice="Galat footer mode")
+        if mode == "own" and not (settings.get("own_username") or "").strip():
+            return Transition(screen="footer", prompt="own_username",
+                              notice="Pehle apna username bhejo")
+        return Transition(patch={"footer_mode": mode}, screen="footer",
+                          notice=f"Footer: {mode}")
+    if data.startswith("products:"):
+        return Transition(screen="products", page=int(data.split(":")[1]))
+    if data.startswith("selected:"):
+        return Transition(screen="selected", page=int(data.split(":")[1]))
+    if data.startswith("toggle:"):
+        parts = data.split(":")
+        key = state.resolve(parts[1])
+        if not key:
+            return Transition(screen="products", notice="List purani ho gayi, refresh karo")
+        selected, added = toggle_selection(settings.get("selected"), key)
+        back = "selected" if len(parts) > 3 else "products"
+        return Transition(patch={"selected": selected}, screen=back,
+                          page=int(parts[2]) if len(parts) > 2 else 0,
+                          notice=f"{key} {'selected ✅' if added else 'hataya'}")
+    if data.startswith("always:"):
+        parts = data.split(":")
+        key = state.resolve(parts[1])
+        if not key:
+            return Transition(screen="selected", notice="List purani ho gayi")
+        selected, always = toggle_always(settings.get("selected"), key)
+        return Transition(
+            patch={"selected": selected}, screen="selected",
+            page=int(parts[2]) if len(parts) > 2 else 0,
+            notice=f"{key}: sold out {'bhi dikhega' if always else 'par hide'}")
+    if data == "emojis":
+        return Transition(screen="emojis")
+    if data == "auto_emojis":
+        # Caller packs fetch karke auto_emoji_slots cache karega.
+        return Transition(screen="emojis", action="auto_emojis")
+    if data == "toggle_auto_logos":
+        value = settings.get("auto_logos", True) is False
+        return Transition(patch={"auto_logos": value}, screen="emojis",
+                          notice=f"Auto logos: {'ON' if value else 'OFF'}")
+    if data.startswith("emoji_slot:"):
+        return Transition(screen="emoji_slot", slot=data.split(":", 1)[1])
+    if data.startswith("emoji_clear:"):
+        slot = data.split(":", 1)[1]
+        slots = normalise_emoji_slots(settings.get("emoji_slots"))
+        slots.pop(slot, None)
+        return Transition(patch={"emoji_slots": slots}, screen="emojis",
+                          notice=f"{slot} emoji clear")
+    if data.startswith("brand_list"):
+        page = int(data.split(":")[1]) if ":" in data else 0
+        return Transition(screen="brand_list", page=page)
+    if data.startswith("brand:"):
+        key = state.resolve(data.split(":", 1)[1])
+        return Transition(screen="brand", key=key or "")
+    if data.startswith("brand_clear:"):
+        key = state.resolve(data.split(":", 1)[1])
+        brands = normalise_brand_emojis(settings.get("brand_emojis"))
+        brands.pop(key, None)
+        return Transition(patch={"brand_emojis": brands}, screen="brand_list",
+                          notice="Brand emoji clear")
+    if data == "status":
+        return Transition(screen="status")
+    if data.startswith("prompt:"):
+        return Transition(screen="", prompt=data[len("prompt:"):])
+    return Transition(screen="home", notice="Samajh nahi aaya")
+
+
+PROMPT_TEXTS = {
+    "interval": "Custom interval seconds me bhejo (jaise 45). Minimum 20.",
+    "group": "Promotion group ka @username ya ID bhejo (jaise @my_promo_group).",
+    "bot_username": "Bot ka username bhejo (jaise @TheCupponsStoreBot).",
+    "own_username": "Apna username bhejo (jaise @tumhara_username).",
+    "footer_text": "Custom footer text bhejo. URL mat likhna - group restrict karta hai.",
+}
+
+
+def prompt_text(prompt):
+    if prompt.startswith("emoji:"):
+        return (f"⭐ Ab '{prompt[6:]}' slot ke liye apna premium emoji "
+                "bhej do (sirf emoji wala message).")
+    if prompt.startswith("brand:"):
+        return "🏷 Ab is product ka premium brand emoji bhej do (sirf emoji)."
+    return PROMPT_TEXTS.get(prompt, "Value bhejo.")
+
+
+def _clean_username(text):
+    return re.sub(r"[^A-Za-z0-9_]", "", str(text or "").strip().lstrip("@"))
+
+
+def apply_prompt(prompt, text, settings, state):
+    """Text reply -> Transition (emoji prompts handled by caller, jise
+    message entities chahiye hote hain)."""
+    text = str(text or "").strip()
+    if prompt == "interval":
+        if not text.isdigit():
+            return Transition(screen="interval", notice="❌ Sirf number bhejo, jaise 45")
+        sec = max(int(text), MIN_INTERVAL)
+        return Transition(patch={"interval_seconds": sec}, screen="interval",
+                          notice=f"Interval: {sec} sec")
+    if prompt == "group":
+        group = text.replace("https://t.me/", "@").replace("http://t.me/", "@")
+        group = group.split()[0] if group.split() else ""
+        if not group:
+            return Transition(screen="group", notice="❌ Group @username bhejo")
+        return Transition(patch={"group_target": group}, screen="group",
+                          notice=f"Group set: {group}")
+    if prompt in ("bot_username", "own_username"):
+        name = _clean_username(text)
+        if not name:
+            return Transition(screen="footer", notice="❌ Sahi username bhejo")
+        patch = {prompt: name}
+        if prompt == "own_username":
+            patch["footer_mode"] = "own"
+        return Transition(patch=patch, screen="footer",
+                          notice=f"@{name} set ✅")
+    if prompt == "footer_text":
+        if not text:
+            return Transition(screen="footer", notice="❌ Footer text khaali hai")
+        return Transition(patch={"footer_text": text, "footer_mode": "custom"},
+                          screen="footer", notice="Custom footer set ✅")
+    return Transition(screen="home", notice="Samajh nahi aaya")
