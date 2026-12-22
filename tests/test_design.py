@@ -75,15 +75,37 @@ class DesignTests(unittest.TestCase):
                 self.assertIn((types.MessageEntityStrike, "Apple Music"), slices)
                 self.assertIn((types.MessageEntityMention, "@TheCupponsStoreBot"), slices)
                 quotes = [v for t, v in slices if t is types.MessageEntityBlockquote]
-                self.assertEqual(len(quotes), {"cards": 3, "spotlight": 1}.get(design.template, 0))
+                if design.style == "studio":
+                    self.assertIn("3 products", quotes.pop(0))
+                if design.style == "edition":
+                    self.assertIn("03 ITEMS", text)
+                    self.assertLess(text.index("@TheCupponsStoreBot"), text.index("Binance Pay"))
+                expected = {"cards": 3, "spotlight": 1, "collection": 1}
+                self.assertEqual(len(quotes), expected.get(design.template, 0))
                 if design.template == "spotlight":
                     self.assertTrue(quotes[0].startswith("FEATURED\n🟣 MUSE 4B"))
+                if design.template == "collection":
+                    self.assertEqual(quotes[0].count("USDT"), 3)
+                    self.assertNotIn("Binance Pay", quotes[0])
+                if design.template == "ledger":
+                    self.assertEqual([v for t, v in slices if t is types.MessageEntityCode],
+                                     ["0.22", "0.57", "1.05"])
+                if design.template == "outline":
+                    self.assertIn("┌─", text)
+                    self.assertIn("├─", text)
+                    self.assertIn("└─", text)
                 current["emoji_slots"]["_show_stock"] = True
                 on = build_plan(current, products).text
                 self.assertIn("4 left", on)
                 self.assertIn("7 in stock", on)
                 buttons = design_buttons(design, Design())
+                callbacks = {data for row in buttons for _, data in row}
+                for key in TEMPLATES:
+                    self.assertIn("design:" + Design(key, design.style, design.layout).code, callbacks)
+                for key in STYLES:
+                    self.assertIn("design:" + Design(design.template, key, design.layout).code, callbacks)
                 for row in buttons:
+                    self.assertLessEqual(len(row), 3)
                     for _, data in row:
                         self.assertLessEqual(len(data.encode()), 64)
                         if ":" in data:

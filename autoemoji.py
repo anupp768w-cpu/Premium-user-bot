@@ -15,6 +15,8 @@ emoji ki wajah se crash nahi hota.
 
 import re
 
+from logos import brand_slug
+
 # Store bot theme wale packs (theme.py DEFAULT_PACKS + LOGO_PACKS).
 AUTO_PACKS = (
     "FinanceEmoji", "NewsEmoji", "EffectEmoji", "VariousAnimations9",
@@ -202,6 +204,9 @@ def brand_icon_for(item):
     nahi hota - galat logo se behtar hai category icon.
     """
     item = item or {}
+    slug = brand_slug(item)
+    if slug in ("hma", "capcut"):
+        return ("🛡️" if slug == "hma" else "✂️"), "brand"
     hay = _normalise_text(f"{item.get('name', '')} {item.get('key', '')}")
     for bad, good in TYPOS.items():
         hay = hay.replace(bad, good)

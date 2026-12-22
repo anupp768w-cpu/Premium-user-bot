@@ -5,6 +5,7 @@ import re
 # A distinct fallback emoji for each logo lets us recover the mapping from
 # getStickerSet without relying on Telegram preserving the upload order.
 BRANDS = {
+    "capcut": "✂", "hma": "🛡",
     "claude": "🟠", "googlegemini": "✨", "applemusic": "🍎", "spotify": "🎵",
     "openai": "🤖", "paypal": "💳", "linkedin": "💼", "primevideo": "📺",
     "expressvpn": "🔒", "protonvpn": "🔐", "steam": "🎮", "adobe": "🔴",
@@ -23,6 +24,13 @@ PACK_EMOJIS = {**BRANDS, **PAYMENTS}
 def brand_slug(item):
     brand = str(item.get("brand") or "").lower().strip()
     words = re.sub(r"[^a-z0-9]+", " ", str(item.get("name") or "").lower())
+    # HMA is the VPN vendor. Android and PC alone are not brand names.
+    for field in (brand, words, item.get("key")):
+        label = re.sub(r"[^a-z0-9]+", " ", str(field or "").lower())
+        if re.search(r"\bcap ?cut(?:pro)?\b", label):
+            return "capcut"
+        if re.search(r"\b(?:h ?m ?a|hide ?my ?ass|key hama)(?:vpn)?\b", label):
+            return "hma"
     # The catalog sometimes returns "amazon" for the misspelling "Prime Vedio".
     if brand == "amazonprimevideo" or re.search(r"\bprime (video|vedio)\b", words):
         return "primevideo"

@@ -110,6 +110,12 @@ class DisplayTests(unittest.TestCase):
             self.assertEqual(struct.unpack(">II", payment_png(slug)[16:24]), (100, 100))
 
     def test_catalog_brand_aliases(self):
+        for label in ("HMA VPN", "Key Hama Android PC", "HideMyAss", "H.M.A. VPN"):
+            self.assertEqual(brand_slug({"name": label}), "hma")
+        for label in ("Cap Cut", "CapCut Pro", "Cap-Cut", "CapCutPro"):
+            self.assertEqual(brand_slug({"name": label}), "capcut")
+        self.assertEqual(brand_slug({"key": "key_hma_android_pc_20_30_days"}), "hma")
+        self.assertFalse(brand_slug({"name": "Android PC key", "category": "VPN"}))
         for title, slug in [("Express VPN 30 Days", "expressvpn"),
                             ("Codex Phone Verification CDK", "openai"),
                             ("Amazon prime Vedio 6m", "primevideo"),
@@ -157,6 +163,38 @@ async def inline(func, *args):
 
 
 class LogoSyncTests(unittest.IsolatedAsyncioTestCase):
+    async def test_add_capcut_and_hma_to_old_pack_once(self):
+        old = telegram_set(set(PACK_EMOJIS) - {"capcut", "hma"})
+        full = telegram_set(PACK_EMOJIS)
+        # Telegram can normalize optional emoji variation selectors.
+        for entry in full["stickers"]:
+            if entry["emoji"] in ("✂", "🛡"):
+                entry["emoji"] += "\ufe0f"
+        with (patch("logo_pack.asyncio.to_thread", inline),
+              patch("logo_pack.asyncio.sleep", AsyncMock()),
+              patch("logo_pack._telegram", side_effect=[old, True, True, full, full]) as api):
+            saved, _ = await sync_pack("dummy", 123, "ExampleBot")
+            again, _ = await sync_pack("dummy", 123, "ExampleBot")
+        self.assertEqual(again, saved)
+        uploads = [c for c in api.call_args_list if c.args[1] == "addStickerToSet"]
+        self.assertEqual([next(iter(c.args[3])) for c in uploads], ["capcut", "hma"])
+        self.assertEqual(len(saved), len(PACK_EMOJIS))
+        items = parse_catalog({"ok": True, "products": [
+            {"key": "capcut_pro_1_month_fw", "name": "Capcut Pro 1 Month Fw",
+             "brand": "capcut", "stock": 4, "usd": "2.85"},
+            {"key": "key_hma_android_pc_20_30_days", "name": "Key Hma Android Pc 20 30 Days",
+             "category": "VPN", "stock": 35, "usd": "1.045"},
+        ]})
+        settings = merge_settings({"selected": [p["key"] for p in items],
+                                   "emoji_slots": {"_brand_pack": saved}})
+        self.assertIn("CapCut · ✅", logo_setup_screen(settings).text)
+        self.assertIn("HMA VPN · ✅", logo_setup_screen(settings).text)
+        plan = build_plan(settings, items)
+        self.assertEqual(plan.logo_counts, {"pack": 2})
+        self.assertEqual([e["document_id"] for e in plan.entities if e["type"] == "custom_emoji"][:2],
+                         [int(saved[k]["id"]) for k in ("capcut", "hma")])
+        self.assertIn("1.045 USDT", plan.text)
+
     def test_bundled_artwork(self):
         images = pack_images(PACK_EMOJIS)
         self.assertEqual(set(images), set(PACK_EMOJIS))

@@ -4,10 +4,14 @@ from dataclasses import dataclass
 from logos import LAYOUTS, display_slots, layout_mode
 
 TEMPLATES = {
+    "ledger": "Ledger", "collection": "Collection", "outline": "Outline",
     "classic": "Classic", "spotlight": "Spotlight", "cards": "Cards",
     "numbered": "Numbered", "price": "Price first", "mini": "Minimal",
 }
-STYLES = {"original": "Original", "signature": "Signature", "clean": "Clean", "press": "Press"}
+STYLES = {
+    "studio": "Studio", "edition": "Edition", "clean": "Clean",
+    "original": "Original", "signature": "Signature", "press": "Press",
+}
 
 
 @dataclass(frozen=True)

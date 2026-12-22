@@ -256,7 +256,9 @@ def design_buttons(draft, active, valid=True):
 
     templates = choices("template", TEMPLATES)
     styles = choices("style", STYLES)
-    rows = [templates[:3], templates[3:], styles[:2], styles[2:], choices("layout", LAYOUTS)]
+    rows = [options[i:i + 3] for options in (templates, styles)
+            for i in range(0, len(options), 3)]
+    rows.append(choices("layout", LAYOUTS))
     if valid and draft != active:
         rows.append([("✅ Apply design", "apply_design:" + draft.code),
                      ("↩ Saved design", "design")])
@@ -318,11 +320,16 @@ def item_screen(settings, state, key):
 
 def logo_setup_screen(settings):
     pack = display_slots(settings).get("_brand_pack") or {}
-    count = len(BRANDS.keys() & pack.keys()) if isinstance(pack, dict) else 0
-    paid = len(PAYMENTS.keys() & pack.keys()) if isinstance(pack, dict) else 0
+    if not isinstance(pack, dict):
+        pack = {}
+    capcut = "✅" if "capcut" in pack else "Sync pending"
+    hma = "✅" if "hma" in pack else "Sync pending"
+    count = len(BRANDS.keys() & pack.keys())
+    paid = len(PAYMENTS.keys() & pack.keys())
     return Screen(
         f"🏷 Product logos · {count}/{len(BRANDS)} saved\n"
-        f"Payment logos · {paid}/2 saved\n\n"
+        f"Payment logos · {paid}/2 saved\n"
+        f"CapCut · {capcut}  |  HMA VPN · {hma}\n\n"
         "Confirm karne par public Telegram emoji pack banega. "
         "Pehle se pack hai toh missing product aur payment logos usi mein judenge. "
         "Pack aapke Telegram account ka hoga aur link se share ho sakta hai. "

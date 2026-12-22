@@ -57,13 +57,16 @@ jata hai. Changes bina restart agle cycle se apply hote hain.
 
 Control bot ki private chat mein `/panel` → **Message templates & styles**
 kholo. Product select karne ke baad har tap par usi message mein preview
-badlega. Upar ki do rows se template, agli do se header style aur phir
+badlega. Upar ki teen rows se template, agli do se header style aur phir
 spacing chuno. **Apply design** se regular aur Stars group ke liye design
 save hoga. **Panel** dabane se draft band hoga. **Saved design** se current
 settings wapas dekho. **Classic reset** ka preview bhi Apply ke baad save hota hai.
 
 | Template | Product list |
 | --- | --- |
+| Ledger | Bold product name aur alag monospace amount |
+| Collection | Ek Telegram quote mein poori list, italic naam aur bold price |
+| Outline | Connected lines ke saath selected order mein products |
 | Classic | Logo, naam aur bold price |
 | Spotlight | Pehla available product featured quote mein |
 | Cards | Har product Telegram ke alag quote mein |
@@ -71,6 +74,8 @@ settings wapas dekho. **Classic reset** ka preview bhi Apply ke baad save hota h
 | Price first | USDT price ke baad logo aur naam |
 | Minimal | Bold naam, italic price |
 
+**Studio** mein quoted heading aur list ka product count hai. **Edition** mein
+item count ke saath price list aur payments se pehle order contact hai.
 **Original** mein header emoji, **Signature** mein decorative lines,
 **Clean** mein simple title aur **Press** mein store ke neeche subtitle
 dikhta hai. Inke saath **Spaced**, **Compact** ya **Two lines** use karo.
@@ -97,6 +102,11 @@ Pay via  🟡 Binance Pay  ·  📲 UPI
 
 Products selected order mein dikhte hain. Classic mein har price bold hai. Is example mein
 **Show stock** OFF hai. Zero stock wale products sirf Always Show par dikhte hain.
+
+**CapCut aur HMA VPN** ke liye purana pack ek baar sync karo. **Product logos**
+par dono ka status alag dikhta hai. “Key Hma Android Pc 20 30 Days” HMA VPN
+se match hoga. Manual override ho toh product ki logo settings mein pehle
+use clear karo. Saved Messages mein `/preview` se posting account par verify karo.
 
 **Payment logos** ke liye `/panel` → **Product logos** → **Create / sync public pack**.
 Agar pehle se pack hai to confirm karne par missing product aur payment logos usi pack mein judenge.
@@ -204,12 +214,14 @@ post nahi hota — aur panel bot tumhe alert bhejta hai.
 - **/panel → 🏷 Product logos → Create / sync public pack** sirf tab
   confirm karo jab in logos ko use karne ki permission ho. Telegram
   admin account ke naam se ek shareable custom emoji pack banega.
-  Ismein 28 brand logos, MUSE AI ka M monogram aur do payment marks hain.
+  Ismein 30 brand logos, MUSE AI ka M monogram aur do payment marks hain.
   Logo files bot ke saath aati hain. Agar Telegram beech mein rok de toh
   kuch der baad sync dobara karo. Jo logos aa chuke hain, bot unhe skip karega.
   Brand artwork in `brand_icons.json` comes from [Simple Icons](https://simpleicons.org/),
   including version 11.15.0 for older marks. The M monogram is a placeholder.
-  Use brands according to their owners’ guidelines.
+  The 100×100 icons in `assets/` use the [official CapCut website icon](https://sf16-web-tos-buz.capcutstatic.com/obj/capcut-web-buz-sg/common/images/lv_web-2.ico)
+  and the [HMA VPN Android app icon](https://play.google.com/store/apps/details?id=com.hidemyass.hidemyassprovpn).
+  Include the assets folder when deploying. Use brands according to their owners’ guidelines.
   Product names, inventory aur prices pack mein nahi jaate.
 - Bina pack banaye bhi **Set one product manually** se selected
   product par Telegram custom emoji lag sakta hai. Ye setting store

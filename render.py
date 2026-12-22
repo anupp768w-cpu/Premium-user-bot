@@ -21,6 +21,7 @@ from catalog import LOW_STOCK_AT, CatalogError, format_price, strip_urls
 DEFAULT_BOT_USERNAME = "TheCupponsStoreBot"
 DIVIDER = "──────────────────"
 RULES = {"original": DIVIDER, "signature": "━━━━━  ◇  ━━━━━",
+         "studio": "", "edition": "━━━━━━━━━━━━━━",
          "press": "┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄", "clean": ""}
 FOOTER_MODES = ("bot", "own", "bio", "custom", "none")
 
@@ -196,7 +197,7 @@ class TextBuilder:
         self.parts, self.entities, self.offset = [], [], 0
 
     def add(self, text, bold=False, italic=False, strike=False,
-            custom_emoji_id=None, mention=False):
+            custom_emoji_id=None, mention=False, code=False):
         text = str(text)
         if not text:
             return self
@@ -206,7 +207,7 @@ class TextBuilder:
                                   "length": length,
                                   "document_id": int(custom_emoji_id)})
         for kind, flag in (("bold", bold), ("italic", italic),
-                           ("strike", strike), ("mention", mention)):
+                           ("strike", strike), ("mention", mention), ("code", code)):
             if flag:
                 self.entities.append({"type": kind, "offset": self.offset,
                                       "length": length})
@@ -222,6 +223,11 @@ class TextBuilder:
 
     def slot(self, slots, name):
         return self.emoji(slots.get(name), EMOJI_SLOTS[name])
+
+    def quote_from(self, start, first_entity):
+        # Telegram expects the outer entity before all nested formatting.
+        self.entities.insert(first_entity, {"type": "blockquote", "offset": start,
+                                            "length": self.offset - start})
 
     def build(self):
         return "".join(self.parts), self.entities
@@ -267,14 +273,25 @@ def _render_footer(builder, parts, slots):
         builder.add(parts["text"], bold=True)
 
 
-def _header(b, slots, headline, store_name, style):
+def _header(b, slots, headline, store_name, style, count):
     if style != "original":
         # Use Telegram's native bold for the alternate mastheads. Preserve custom wording.
         title = (unicodedata.normalize("NFKC", headline)
                  if headline in DEFAULT_HEADLINES else headline)
         title = title or f"{store_name} — Live Prices"
         subtitle = headline and title.casefold() != store_name.casefold()
-        if style == "signature":
+        if style == "studio":
+            b.add(title, bold=True).add("\n")
+            if subtitle:
+                b.add(store_name).add("  ·  ")
+            b.add(f"{count} product" + ("s" if count != 1 else ""), italic=True)
+            b.quote_from(0, 0)
+        elif style == "edition":
+            b.add("PRICE LIST   /   ", italic=True).add(f"{count:02d} ITEMS" if count != 1 else "01 ITEM")
+            b.add("\n").add(title, bold=True)
+            if subtitle:
+                b.add("  ·  ").add(store_name, italic=True)
+        elif style == "signature":
             b.add("✦  ").add(title, bold=True)
             if subtitle:
                 b.add("\n").add(store_name, italic=True)
@@ -342,45 +359,65 @@ def render_list(items, footer=None, emoji_slots=None, brand_emojis=None,
     brands = normalise_brand_emojis(brand_emojis)
     b = TextBuilder()
     headline = strip_urls(re.sub(r"<[^>]+>", "", str(headline or ""))).strip()
-    _header(b, slots, headline, store_name, style)
+    _header(b, slots, headline, store_name, style, len(items))
     rule = "\n" + RULES.get(style, DIVIDER)
-    b.add(rule)
+    b.add(rule).add("\n")
+    list_start, list_entity = b.offset, len(b.entities)
     featured = next((i for i, row in enumerate(items) if int(row.get("stock") or 0) > 0), None)
     for index, item in enumerate(items):
-        b.add("\n" if not index or layout == "compact" else "\n\n")
+        if index:
+            if layout == "compact":
+                b.add("\n")
+            else:
+                b.add("\n│\n" if template == "outline" else "\n\n")
         start, first_entity = b.offset, len(b.entities)
         spotlight = template == "spotlight" and index == featured
         card = template == "cards" or spotlight
         sold_out = int(item.get("stock") or 0) <= 0
         name = strip_urls((names or {}).get(item["key"])) or strip_urls(item["name"]) or item["key"]
-        price = f"{format_price(item['usd'])} USDT"
+        amount = format_price(item["usd"])
+        price = f"{amount} USDT"
         if spotlight:
             b.add("FEATURED", italic=True).add("\n")
         elif template == "numbered":
             b.add(f"{index + 1:02d}", bold=True).add("   ")
         elif template == "price":
             b.add(price, bold=True).add("\n" if layout == "stacked" else "   /   ")
+        elif template == "outline":
+            branch = "└" if index == len(items) - 1 else ("┌" if not index else "├")
+            b.add(branch + "─  ")
         _logo(b, item, slots, brands, auto_logos)
-        b.add(" ").add(name, bold=card or template == "mini", strike=sold_out)
+        b.add(" ").add(name, bold=card or template in ("mini", "ledger"),
+                       italic=template == "collection", strike=sold_out)
         if template != "price":
-            separator = "  ·  " if template == "mini" else " — "
+            separator = {"mini": "  ·  ", "ledger": "   /   ", "outline": "  ·  ",
+                         "collection": "   →   "}.get(template, " — ")
             if layout == "stacked" or spotlight:
                 separator = "\n\u2003  "
-            b.add(separator).add(price, bold=template != "mini", italic=template == "mini")
+                if template == "outline":
+                    separator = "\n│       " if index < len(items) - 1 else "\n\u2003     "
+            b.add(separator)
+            if template == "ledger":
+                b.add(amount, code=True).add(" USDT")
+            else:
+                b.add(price, bold=template != "mini", italic=template == "mini")
         if show_stock or sold_out:
             _stock(b, item, slots, sold_out)
         if card:
-            # Quote a whole paragraph. Outer entity precedes the nested logo and formatting.
-            b.entities.insert(first_entity, {"type": "blockquote", "offset": start,
-                                             "length": b.offset - start})
+            b.quote_from(start, first_entity)
+    if template == "collection":
+        b.quote_from(list_start, list_entity)
     b.add(rule)
+    if style == "edition" and footer:
+        b.add("\n")
+        _render_footer(b, footer, slots)
     b.add("\nPay via  " if style == "original" else "\n")
     b.slot(slots, "binance")
     b.add(" Binance Pay", bold=True)
     b.add("  ·  ")
     b.slot(slots, "upi")
     b.add(" UPI", bold=True)
-    if footer:
+    if footer and style != "edition":
         b.add("\n")
         _render_footer(b, footer, slots)
     return b.build()

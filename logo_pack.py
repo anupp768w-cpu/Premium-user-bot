@@ -10,6 +10,7 @@ import httpx
 from logos import BRANDS, PACK_EMOJIS, PAYMENTS
 
 ICON_FILE = Path(__file__).with_name("brand_icons.json")
+APP_ICONS = {slug: ICON_FILE.parent / "assets" / f"{slug}.png" for slug in ("capcut", "hma")}
 
 
 class PackError(Exception):
@@ -69,8 +70,15 @@ def payment_png(slug):
 def pack_images(slugs):
     """Prepare the full batch locally before changing the Telegram pack."""
     assets = json.loads(ICON_FILE.read_text(encoding="utf-8"))
-    return {slug: payment_png(slug) if slug in PAYMENTS else icon_png(slug, assets[slug])
-            for slug in slugs}
+    images = {}
+    for slug in slugs:
+        if slug in APP_ICONS:
+            images[slug] = APP_ICONS[slug].read_bytes()
+        elif slug in PAYMENTS:
+            images[slug] = payment_png(slug)
+        else:
+            images[slug] = icon_png(slug, assets[slug])
+    return images
 
 
 def _telegram(token, method, fields, files=None):

@@ -33,7 +33,8 @@ from telethon.errors import (
 from telethon.sessions import StringSession
 from telethon.tl.functions.messages import GetStickerSetRequest
 from telethon.tl.types import (
-    InputStickerSetShortName, MessageEntityBlockquote, MessageEntityBold, MessageEntityCustomEmoji,
+    InputStickerSetShortName, MessageEntityBlockquote, MessageEntityBold,
+    MessageEntityCode, MessageEntityCustomEmoji,
     MessageEntityItalic, MessageEntityMention, MessageEntityStrike,
 )
 
@@ -264,7 +265,7 @@ async def fetch_auto_emoji_slots(force=False):
 
 
 _ENTITY_TYPES = {"bold": MessageEntityBold, "italic": MessageEntityItalic,
-                 "blockquote": MessageEntityBlockquote,
+                 "blockquote": MessageEntityBlockquote, "code": MessageEntityCode,
                  "strike": MessageEntityStrike, "mention": MessageEntityMention}
 
 
