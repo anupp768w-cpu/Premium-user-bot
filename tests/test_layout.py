@@ -119,7 +119,7 @@ class MuseTests(unittest.IsolatedAsyncioTestCase):
               patch("bot.asyncio.to_thread", inline)):
             await bot.on_panel_message(event)
             publish.assert_not_awaited()
-            event.data = event.reply.call_args.kwargs["buttons"][0][0].data
+            event.data = event.reply.call_args.kwargs["buttons"][0][0].type.data
             event.sender_id = 456
             await bot.on_panel_callback(event)
             publish.assert_not_awaited()

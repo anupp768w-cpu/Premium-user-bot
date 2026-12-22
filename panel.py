@@ -95,6 +95,7 @@ def home_screen(settings, status_line="", now=None):
     buttons = [
         [("⏹ Off karo" if enabled else "▶️ On karo", "toggle_on"),
          ("🚀 Post now", "post_now")],
+        [("⭐ Stars group · Manual only", "stars:menu")],
         [("👁 Preview", "preview"), ("🧪 Send Test", "send_test")],
         [("🎨 Layout", "layout"), ("🟣 MUSE AI logo", "muse")],
         [("🛍 Products select", "products:0"), ("📌 Selected", "selected:0")],
@@ -158,7 +159,7 @@ def interval_screen(settings):
 def group_screen(settings):
     return Screen(
         f"👥 Promotion group: {settings.get('group_target') or '(set nahi hai)'}\n"
-        "Ek hi group me post jayega, jahan promotion allowed hai.",
+        "Auto-post ke liye free group. Paid group ke liye ⭐ Stars group kholo.",
         [[("✍️ Group set karo", "prompt:group")],
          [("🗑 Group hatao", "group_clear")],
          _back()])

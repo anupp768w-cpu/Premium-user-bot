@@ -1,13 +1,38 @@
 # Cuppons Store Group Ads Userbot — Fresh
 
-Bilkul naya build. **Ek userbot, ek promotion group, ek premium list post
-har 30 second** — sirf tumhare selected products, har post se pehle store
-se **live price + stock** fresh. Bot me price change hua to agli list me
-naya price automatic.
+Ek regular promotion group ke liye optional auto-post aur ek alag **Stars
+group** ke liye manual posting. Har post se pehle selected products ka
+live price aur stock store se check hota hai.
 
 **Group post me kabhi inline buttons ya URL nahi jate** (group URLs
 restrict karta hai, aur user account buttons bhej bhi nahi sakta).
 Saara control **inline-button panel** se hota hai.
+
+## ⭐ Stars group · Manual only
+
+1. Posting account se pehle paid Telegram supergroup join karo. Control
+   bot ki private chat mein `/panel` → **⭐ Stars group · Manual only** →
+   **Add Stars group** kholo. `ADMIN_ID` posting account ka hi hona chahiye.
+2. Group ka `@username`, `t.me` link ya `-100…` ID bhejo. Panel ek group save
+   karega. **🔄 Fee** se apne account ki fee, balance aur post ke baad ka
+   estimated balance check karo. Group add, fee check aur preview free hain.
+3. Products select karke **Fee + preview** dabao. Group aur poori list check
+   karo. **Confirm · 1 post** ek baar dabane par sirf wahi list jayegi.
+   **Cancel** ya `/cancel` se pending approval hata sakte ho.
+
+Confirmation 2 minute mein expire hota hai. Double tap, purana button,
+naya preview ya restart ke baad wahi approval dobara nahi chalega.
+Confirm par fee, balance, group aur post recheck hote hain. Fee ya post
+badli to naya preview chahiye. Telegram ko sirf approved Stars tak ki
+permission milti hai. Timeout par khud group aur Stars history check karo
+phir hi naya preview lo.
+
+Is group mein scheduler, regular **Post now**, edit aur delete-previous
+kaam nahi karte. Koi paid auto-retry nahi hai. Regular auto-post OFF reh
+sakta hai. Safety pause active ho to Stars post bhi rukegi.
+Group existing `emoji_slots` mein save hota hai. Nayi SQL ya env setting
+ki zaroorat nahi hai. Updated `requirements.txt` install karo.
+[Telegram ki Stars fee details](https://core.telegram.org/api/paid-messages)
 
 ## Do hisse, ek service
 

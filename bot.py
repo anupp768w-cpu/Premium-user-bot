@@ -2,7 +2,7 @@
 
 Two Telegram clients, one service:
   1. User client (Telethon StringSession): posts the premium selected-
-     products list to ONE promotion group. Group post me kabhi inline
+     products list to a regular group or a manually approved Stars group. Group post me kabhi inline
      buttons ya URL nahi jate (user account buttons bhej bhi nahi sakta).
   2. Control bot (ek NAYA alag BotFather bot, CONTROL_BOT_TOKEN env):
      inline-button panel sirf ADMIN_ID ke liye. Ye Cuppons Store bot
@@ -37,6 +37,7 @@ from telethon.tl.types import (
 )
 
 import panel as panel_mod
+from stars import StarsPanel, check_regular_group
 from logo_pack import PackError, prepare_muse_png, publish_muse_logo, sync_pack
 from logos import PACK_EMOJIS, display_slots, with_logos
 from autoemoji import (
@@ -93,6 +94,7 @@ SB_HEADERS = {
 
 user_client: TelegramClient
 control_bot: TelegramClient | None = None
+stars_panel: StarsPanel | None = None
 http: httpx.AsyncClient
 panel_state = PanelState()
 panel_message_id = None
@@ -309,6 +311,7 @@ class GroupSender:
             raw = self.settings["group_target"].strip()
             self._target = await user_client.get_entity(
                 int(raw) if raw.lstrip("-").isdigit() else raw)
+        check_regular_group(self._target, self.settings)
         return self._target
 
     async def send(self, plan):
@@ -599,6 +602,14 @@ async def on_panel_callback(event):
         await event.answer("Ye panel sirf owner ke liye hai.", alert=True)
         return
     data = event.data.decode(errors="ignore")
+    if stars_panel is not None:
+        if data.startswith("stars:"):
+            if event.chat_id == ADMIN_ID:
+                _muse_pending.clear()
+            await stars_panel.handle(event, data[6:], panel_state)
+            return
+        if event.chat_id == ADMIN_ID and data != "noop":
+            stars_panel.cancel()
     if data.startswith(("muse_publish:", "prompt:muse_")) and event.chat_id != ADMIN_ID:
         await event.answer("Control bot ke private chat mein logo set karo.", alert=True)
         return
@@ -657,6 +668,8 @@ async def on_panel_message(event):
         return  # non-admin bilkul ignore
     text = (event.raw_text or "").strip()
     if text.lower() in ("/start", "/panel", "/menu", "/cancel"):
+        if stars_panel is not None and event.chat_id == ADMIN_ID:
+            stars_panel.cancel()
         _muse_pending.clear()
         panel_state.prompt = ""
         await show_screen(event.chat_id, "home")
@@ -665,6 +678,9 @@ async def on_panel_message(event):
     if not prompt:
         await event.reply("Panel kholne ke liye /panel bhejo. "
                           "Saara control buttons se hoga.")
+        return
+    if prompt == "stars_group" and stars_panel is not None:
+        await stars_panel.handle(event, "save", panel_state, text=text)
         return
     if prompt in ("muse_emoji", "muse_image"):
         if event.chat_id != ADMIN_ID:
@@ -821,9 +837,11 @@ async def main():
 
 
 async def run_bot():
-    global user_client, control_bot
+    global user_client, control_bot, stars_panel
     user_client = TelegramClient(
-        StringSession(SESSION_STRING), API_ID, API_HASH, device_model="Premium Userbot"
+        StringSession(SESSION_STRING), API_ID, API_HASH, device_model="Premium Userbot",
+        # Disable automatic RPC retries and flood sleeps on the paying client.
+        request_retries=0, flood_sleep_threshold=0, raise_last_call_error=True,
     )
     await user_client.connect()
     if not await user_client.is_user_authorized():
@@ -838,6 +856,8 @@ async def run_bot():
     if CONTROL_BOT_TOKEN and ADMIN_ID:
         control_bot = TelegramClient(StringSession(), API_ID, API_HASH)
         await control_bot.start(bot_token=CONTROL_BOT_TOKEN)
+        stars_panel = StarsPanel(user_client, control_bot, ADMIN_ID, load_settings,
+                                 save_settings, fetch_products, to_telethon_entities)
         control_bot.add_event_handler(on_panel_callback, events.CallbackQuery())
         control_bot.add_event_handler(on_panel_message, events.NewMessage())
         log.info("control panel bot ready (admin only)")
