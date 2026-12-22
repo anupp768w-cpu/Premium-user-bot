@@ -5,7 +5,8 @@ from unittest.mock import patch, AsyncMock
 
 from catalog import parse_catalog
 from core import build_plan, merge_settings
-from logo_pack import BRANDS, PackError, _telegram, icon_png, pack_entries, sync_pack
+from logo_pack import PackError, _telegram, icon_png, pack_entries, payment_png, sync_pack
+from logos import PACK_EMOJIS
 from logos import brand_slug, show_stock
 from panel import PanelState, apply_callback, home_screen, logo_setup_screen
 from render import utf16_slice
@@ -33,7 +34,7 @@ class DisplayTests(unittest.TestCase):
         settings = setup()
         on = build_plan(settings, rows())
         self.assertIn("6 in stock", on.text)
-        self.assertIn("Low stock", on.text)
+        self.assertIn("⚠️ 2 left", on.text)
         self.assertTrue(show_stock(settings))
         for action in ("toggle_stock", "emoji_clear:price"):
             settings.update(apply_callback(action, settings, PanelState()).patch)
@@ -69,6 +70,45 @@ class DisplayTests(unittest.TestCase):
         self.assertEqual(docs()[333333333333], "💡")
         self.assertNotIn(222222222222, docs())
 
+    def test_flat_price_list_and_payment_offsets(self):
+        items, settings = rows(), setup()
+        items[0]["category"] = items[3]["category"] = "AI Tools"
+        items[1]["category"] = "Music"
+        settings["emoji_slots"]["_brand_pack"].update({
+            "binance": {"id": "701", "fallback": "🟡"},
+            "upi": {"id": "702", "fallback": "📲"},
+        })
+        settings["auto_emoji_slots"] = {"category": {"id": "11", "fallback": "🏷️"},
+                                        "price": {"id": "22", "fallback": "💎"}}
+        plan = build_plan(settings, items)
+        self.assertNotIn("AI Tools", plan.text)
+        self.assertNotIn("Music", plan.text)
+        self.assertNotIn("💎", plan.text)
+        self.assertIn("API Claude — 2.66 USDT", plan.text)
+        self.assertLess(plan.text.index("Gemini Plus"), plan.text.index("Proton VPN"))
+        self.assertEqual(plan.text.count("Binance Pay"), 1)
+        self.assertEqual(plan.text.count("UPI"), 1)
+        self.assertIn("Pay via  🟡 Binance Pay  ·  📲 UPI", plan.text)
+        entities = {(e.get("document_id", e["type"]), utf16_slice(
+            plan.text, e["offset"], e["length"])) for e in plan.entities}
+        self.assertIn((701, "🟡"), entities)
+        self.assertIn((702, "📲"), entities)
+        self.assertIn(("bold", "2.66 USDT"), entities)
+        self.assertIn(("mention", "@TheCupponsStoreBot"), entities)
+
+    def test_manual_payment_and_plain_fallback(self):
+        settings = setup()
+        settings["footer_mode"] = "none"
+        settings["emoji_slots"]["_brand_pack"]["upi"] = {"id": "703", "fallback": "📲"}
+        settings["emoji_slots"]["upi"] = {"id": "704", "fallback": "📱"}
+        plan = build_plan(settings, rows())
+        self.assertIn("🟡 Binance Pay  ·  📱 UPI", plan.text)
+        self.assertNotIn("@TheCupponsStoreBot", plan.text)
+        self.assertIn(704, [e.get("document_id") for e in plan.entities])
+        self.assertNotIn(703, [e.get("document_id") for e in plan.entities])
+        for slug in ("binance", "upi"):
+            self.assertEqual(struct.unpack(">II", payment_png(slug)[16:24]), (100, 100))
+
     def test_catalog_brand_aliases(self):
         for title, slug in [("Express VPN 30 Days", "expressvpn"),
                             ("Codex Phone Verification CDK", "openai"),
@@ -88,7 +128,7 @@ class DisplayTests(unittest.TestCase):
         self.assertEqual(struct.unpack(">II", png[16:24]), (100, 100))
         with self.assertRaises(PackError):
             icon_png("claude", "<svg><image href='file:///example'/></svg>")
-        self.assertEqual(len(set(BRANDS.values())), len(BRANDS))
+        self.assertEqual(len(set(PACK_EMOJIS.values())), len(PACK_EMOJIS))
         self.assertEqual(pack_entries({"sticker_type": "custom_emoji", "stickers": [
             {"emoji": "▶️", "custom_emoji_id": "1234567890"},
             {"emoji": "💳", "custom_emoji_id": "2345678901"},
@@ -109,7 +149,9 @@ class DisplayTests(unittest.TestCase):
 class LogoSyncTests(unittest.IsolatedAsyncioTestCase):
     async def test_pack_is_created_only_once(self):
         existing = {"sticker_type": "custom_emoji", "stickers": [
-            {"emoji": "🟠", "custom_emoji_id": "1000000000000"}]}
+            {"emoji": "🟠", "custom_emoji_id": "1000000000000"},
+            {"emoji": "🟡", "custom_emoji_id": "1000000000001"},
+            {"emoji": "📲", "custom_emoji_id": "1000000000002"}]}
         async def inline(func, *args):
             return func(*args)
 
@@ -124,3 +166,22 @@ class LogoSyncTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(api.call_args_list[1].args[2]["user_id"], "123")
         self.assertEqual(api.call_count, 4)
         download.assert_awaited_once()
+
+        self.assertEqual(set(api.call_args_list[1].args[3]), {"claude", "binance", "upi"})
+
+    async def test_existing_pack_appends_only_missing_payment_marks(self):
+        original = [{"emoji": "🟠", "custom_emoji_id": "110"},
+                    {"emoji": "🟡", "custom_emoji_id": "111"}]
+        current = {"sticker_type": "custom_emoji", "stickers": original}
+        updated = dict(current, stickers=original + [{"emoji": "📲", "custom_emoji_id": "112"}])
+
+        async def inline(func, *args):
+            return func(*args)
+
+        with (patch("logo_pack.asyncio.to_thread", inline),
+              patch("logo_pack._telegram", side_effect=[current, True, updated]) as api):
+            saved, _ = await sync_pack(None, "dummy", 123, "ExampleBot")
+        self.assertEqual(saved["claude"]["id"], "110")
+        self.assertEqual(saved["upi"]["id"], "112")
+        self.assertEqual(api.call_args_list[1].args[1], "addStickerToSet")
+        self.assertEqual(set(api.call_args_list[1].args[3]), {"upi"})

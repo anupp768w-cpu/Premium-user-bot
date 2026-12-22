@@ -1,18 +1,6 @@
-"""Premium list rendering: plain text + Telegram formatting entities.
+"""One Telegram price list in selection order, with UTF-16 formatting entities.
 
-Layout (divided sections, exactly ONE product per line, no URL anywhere):
-
-    🔥 Cuppons Store — Live Prices
-    ━━━━━━━━━━━━━━━━━━
-    🏷️ AI Tools
-    🤖 ChatGPT Plus 1M — 💎 1.615 USDT · ✅ 12 in stock
-    🛍️ CapCut Pro 30D — 💎 3.00 USDT · ⚠️ Low stock · only 3 left
-
-    🏷️ Music
-    🎵 Spotify 3 Months — 💎 0.50 USDT · ❌ Sold out
-    ━━━━━━━━━━━━━━━━━━
-    🛒 Buy here: @TheCupponsStoreBot
-    Prices update live · stock limited — order before it sells out!
+The payment row uses the synced Binance Pay and UPI marks or plain emoji.
 
 Premium (custom) emojis: each slot / brand emoji stores a document_id plus
 the unicode fallback character that was in Anup's message. Rendering puts
@@ -25,23 +13,22 @@ units, as Telegram requires.
 import json
 import re
 
-from logos import show_stock as stock_visible
+from logos import PAYMENTS, show_stock as stock_visible
 from autoemoji import brand_icon_for
-from catalog import LOW_STOCK_AT, CatalogError, format_price, stock_label, strip_urls
+from catalog import LOW_STOCK_AT, CatalogError, format_price, strip_urls
 
 DEFAULT_BOT_USERNAME = "TheCupponsStoreBot"
-DIVIDER = "━━━━━━━━━━━━━━━━━━"
+DIVIDER = "──────────────────"
 FOOTER_MODES = ("bot", "own", "bio", "custom", "none")
 
 EMOJI_SLOTS = {
     "header": "🔥",
-    "category": "🏷️",
     "product": "🛍️",
-    "price": "💎",
     "stock": "✅",
     "low_stock": "⚠️",
     "sold_out": "❌",
     "footer": "🛒",
+    **PAYMENTS,
 }
 
 # Rotating BIG sale headlines (unicode bold sans = bade mote akshar).
@@ -52,15 +39,15 @@ EMOJI_SLOTS = {
 # emoji hi hai.
 DEFAULT_HEADLINES = [
     "𝗖𝗨𝗣𝗣𝗢𝗡𝗦 𝗦𝗧𝗢𝗥𝗘",
-    "𝗦𝗔𝗟𝗘 · 𝗦𝗔𝗟𝗘 · 𝗦𝗔𝗟𝗘",
-    "💎 𝗔𝗟𝗟 𝗣𝗥𝗢𝗗𝗨𝗖𝗧𝗦 𝗔𝗧 𝗟𝗢𝗪 𝗣𝗥𝗜𝗖𝗘",
-    "⚡ 𝗣𝗥𝗘𝗠𝗜𝗨𝗠 𝗔𝗣𝗣𝗦 — 𝗟𝗢𝗪𝗘𝗦𝗧 𝗣𝗥𝗜𝗖𝗘𝗦",
-    "🛍️ 𝗟𝗜𝗩𝗘 𝗦𝗧𝗢𝗖𝗞 · 𝗟𝗜𝗩𝗘 𝗣𝗥𝗜𝗖𝗘𝗦",
-    "🎉 𝗕𝗜𝗚 𝗦𝗔𝗟𝗘 𝗜𝗦 𝗟𝗜𝗩𝗘",
-    "🚀 𝗜𝗡𝗦𝗧𝗔𝗡𝗧 𝗗𝗘𝗟𝗜𝗩𝗘𝗥𝗬 · 𝟮𝟰/𝟳",
-    "🏷️ 𝗣𝗥𝗘𝗠𝗜𝗨𝗠 𝗦𝗨𝗕𝗦𝗖𝗥𝗜𝗣𝗧𝗜𝗢𝗡𝗦 𝗦𝗔𝗟𝗘",
-    "⭐ 𝗣𝗥𝗘𝗠𝗜𝗨𝗠 𝗔𝗣𝗣𝗦 𝗔𝗧 𝗦𝗔𝗟𝗘 𝗣𝗥𝗜𝗖𝗘𝗦",
-    "💥 𝗦𝗧𝗢𝗖𝗞 𝗟𝗜𝗠𝗜𝗧𝗘𝗗 — 𝗢𝗥𝗗𝗘𝗥 𝗙𝗔𝗦𝗧",
+    "𝗣𝗥𝗘𝗠𝗜𝗨𝗠 𝗣𝗜𝗖𝗞𝗦",
+    "𝗧𝗢𝗗𝗔𝗬’𝗦 𝗣𝗥𝗜𝗖𝗘𝗦",
+    "𝗦𝗧𝗢𝗥𝗘 𝗦𝗘𝗟𝗘𝗖𝗧𝗜𝗢𝗡",
+    "𝗟𝗜𝗩𝗘 𝗦𝗧𝗢𝗖𝗞",
+    "𝗣𝗥𝗘𝗠𝗜𝗨𝗠 𝗔𝗣𝗣𝗦",
+    "𝗗𝗔𝗜𝗟𝗬 𝗣𝗜𝗖𝗞𝗦",
+    "𝗦𝗨𝗕𝗦𝗖𝗥𝗜𝗣𝗧𝗜𝗢𝗡𝗦",
+    "𝗢𝗡 𝗦𝗔𝗟𝗘",
+    "𝗟𝗜𝗩𝗘 𝗣𝗥𝗜𝗖𝗘𝗦",
 ]
 
 
@@ -253,12 +240,12 @@ def footer_parts(mode="bot", bot_username=DEFAULT_BOT_USERNAME,
     if mode == "own":
         mention = _mention(own_username)
         if mention:
-            return {"label": "DM to buy:", "mention": mention}
+            return {"label": "DM to order", "mention": mention}
         mode = "bot"
     if mode == "custom":
         text = strip_urls(re.sub(r"<[^>]+>", "", str(custom_text or "")))
         return {"text": text} if text else None
-    return {"label": "Buy here:",
+    return {"label": "Order via",
             "mention": _mention(bot_username, "@" + DEFAULT_BOT_USERNAME)}
 
 
@@ -286,80 +273,67 @@ def render_list(items, footer=None, emoji_slots=None, brand_emojis=None,
     slots = normalise_emoji_slots(emoji_slots)
     brands = normalise_brand_emojis(brand_emojis)
 
-    categories, order = {}, []
-    for item in items:
-        category = strip_urls(item.get("category")) or "Other"
-        if category not in categories:
-            categories[category] = []
-            order.append(category)
-        categories[category].append(item)
-
     b = TextBuilder()
     headline = strip_urls(re.sub(r"<[^>]+>", "", str(headline or ""))).strip()
     if headline:
-        # BIG rotating sale headline, dono taraf premium header emoji
-        # (animated). Neeche store naam wali line har post me rehti hai.
         b.slot(slots, "header")
         b.add(" ")
         b.add(headline, bold=True)
         b.add(" ")
         b.slot(slots, "header")
-        b.add("\n")
-        b.add(f"{store_name} — Live Prices", bold=True)
+        if headline != DEFAULT_HEADLINES[0] or store_name != "Cuppons Store":
+            b.add("\n")
+            b.add(store_name, italic=True)
     else:
         b.slot(slots, "header")
         b.add(" ")
         b.add(f"{store_name} — Live Prices", bold=True)
     b.add(f"\n{DIVIDER}")
-    for index, category in enumerate(order):
-        b.add("\n\n" if index else "\n")
-        b.slot(slots, "category")
+    for item in items:
+        b.add("\n")
+        # Logo automatic hai, manually kuch set nahi karna padta:
+        # manual brand override > store catalog ka animated logo
+        # (brand_emoji_id) > brand keyword icon > category icon.
+        brand = brands.get(item["key"])
+        auto_icon, _source = brand_icon_for(item)
+        if brand:
+            b.emoji(brand, EMOJI_SLOTS["product"])
+        elif auto_logos and item.get("brand_emoji_id"):
+            # Fallback wahi auto brand icon hai, taaki Premium na
+            # ho tab bhi line par sahi brand icon dikhe.
+            b.emoji({"id": str(item["brand_emoji_id"]),
+                     "fallback": item.get("brand_fallback") or auto_icon}, auto_icon)
+        elif auto_logos:
+            b.add(auto_icon)
+        else:
+            b.slot(slots, "product")
+        name = strip_urls(item["name"]) or item["key"]
+        sold_out = int(item.get("stock") or 0) <= 0
         b.add(" ")
-        b.add(category, bold=True)
-        for item in categories[category]:
-            b.add("\n")
-            # Logo automatic hai, manually kuch set nahi karna padta:
-            # manual brand override > store catalog ka animated logo
-            # (brand_emoji_id) > brand keyword icon > category icon.
-            brand = brands.get(item["key"])
-            auto_icon, _source = brand_icon_for(item)
-            if brand:
-                b.emoji(brand, EMOJI_SLOTS["product"])
-            elif auto_logos and item.get("brand_emoji_id"):
-                # Fallback wahi auto brand icon hai, taaki Premium na
-                # ho tab bhi line par sahi brand icon dikhe.
-                b.emoji({"id": str(item["brand_emoji_id"]),
-                         "fallback": item.get("brand_fallback") or auto_icon}, auto_icon)
-            elif auto_logos:
-                b.add(auto_icon)
-            else:
-                b.slot(slots, "product")
-            name = strip_urls(item["name"]) or item["key"]
-            sold_out = int(item.get("stock") or 0) <= 0
+        b.add(name, strike=sold_out)
+        b.add(" — ")
+        b.add(f"{format_price(item['usd'])} USDT", bold=True)
+        if not show_stock and not sold_out:
+            continue
+        b.add(" · ")
+        if sold_out:
+            b.slot(slots, "sold_out")
             b.add(" ")
-            b.add(name, bold=not sold_out, strike=sold_out)
-            b.add(" — ")
-            b.slot(slots, "price")
-            b.add(" ")
-            b.add(f"{format_price(item['usd'])} USDT", bold=True)
-            if not show_stock and not sold_out:
-                continue
-            b.add(" · ")
-            if sold_out:
-                b.slot(slots, "sold_out")
-                b.add(" ")
-                b.add("Sold out", bold=True)
-            elif int(item["stock"]) <= LOW_STOCK_AT:
-                b.slot(slots, "low_stock")
-                b.add(f" {stock_label(item['stock'])}")
-            else:
-                b.slot(slots, "stock")
-                b.add(f" {stock_label(item['stock'])}")
+            b.add("Sold out", bold=True)
+        elif int(item["stock"]) <= LOW_STOCK_AT:
+            b.slot(slots, "low_stock")
+            b.add(f" {item['stock']} left")
+        else:
+            b.slot(slots, "stock")
+            b.add(f" {item['stock']} in stock")
     b.add(f"\n{DIVIDER}")
+    b.add("\nPay via  ")
+    b.slot(slots, "binance")
+    b.add(" Binance Pay", bold=True)
+    b.add("  ·  ")
+    b.slot(slots, "upi")
+    b.add(" UPI", bold=True)
     if footer:
         b.add("\n")
         _render_footer(b, footer, slots)
-    b.add("\n")
-    b.add("Prices update live · stock limited — order before it sells out!"
-          if show_stock else "Prices update live", italic=True)
     return b.build()

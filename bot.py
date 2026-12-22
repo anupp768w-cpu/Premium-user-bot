@@ -37,9 +37,9 @@ from telethon.tl.types import (
 
 import panel as panel_mod
 from logo_pack import PackError, sync_pack
-from logos import BRANDS, display_slots, with_logos
+from logos import PACK_EMOJIS, display_slots, with_logos
 from autoemoji import (
-    AUTO_PACKS, logo_counts_text, logo_source_counts, match_auto_slots,
+    AUTO_PACKS, SLOT_MATCH, logo_counts_text, logo_source_counts, match_auto_slots,
 )
 from catalog import CatalogError, parse_catalog, select_products
 from core import (
@@ -246,7 +246,7 @@ async def fetch_auto_emoji_slots(force=False):
         if slots:
             await save_settings({"auto_emoji_slots": slots})
             info["auto_emoji"] = (
-                f"auto slots {len(slots)}/{len(EMOJI_SLOTS)} "
+                f"auto slots {len(slots)}/{len(SLOT_MATCH)} "
                 f"({datetime.now(IST):%d %b %H:%M} IST)")
             log.info("auto premium emoji slots mile: %s", sorted(slots))
             return slots
@@ -510,7 +510,7 @@ async def setup_logos(chat_id):
             slots = display_slots(await load_settings())
             slots["_brand_pack"] = entries
             await save_settings({"emoji_slots": slots, "auto_logos": True})
-            message = (f"✅ {len(entries)}/{len(BRANDS)} logos saved. Auto Logos ON.\n"
+            message = (f"✅ {len(entries)}/{len(PACK_EMOJIS)} logos saved, including Binance Pay and UPI. Auto Logos ON.\n"
                        f"https://t.me/addemoji/{name}\n"
                        "Saved Messages mein /preview bhejo. Missing logo manually set kar sakte ho.")
         except PackError as exc:
@@ -558,7 +558,7 @@ async def on_panel_callback(event):
         slots = await fetch_auto_emoji_slots(force=True)
         await control_bot.send_message(
             event.chat_id,
-            f"🔄 Auto premium emojis: {len(slots)}/{len(EMOJI_SLOTS)} slots "
+            f"🔄 Auto premium emojis: {len(slots)}/{len(SLOT_MATCH)} slots "
             "packs se mil gaye, cache ho gaye. Manual override wale slots "
             "waise hi rahenge."
             if slots else
@@ -686,7 +686,7 @@ async def on_saved_command(event):
         elif cmd == "/autoemojis":
             slots = await fetch_auto_emoji_slots(force=True)
             await event.reply(
-                f"🔄 Auto premium emojis: {len(slots)}/{len(EMOJI_SLOTS)} "
+                f"🔄 Auto premium emojis: {len(slots)}/{len(SLOT_MATCH)} "
                 "slots cache ho gaye." if slots else
                 "⚠️ Auto premium emojis nahi mile — unicode fallback chalega.")
         elif cmd == "/help":

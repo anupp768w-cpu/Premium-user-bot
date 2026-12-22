@@ -15,6 +15,10 @@ BRANDS = {
 }
 
 
+PAYMENTS = {"binance": "🟡", "upi": "📲"}
+PACK_EMOJIS = {**BRANDS, **PAYMENTS}
+
+
 def brand_slug(item):
     brand = str(item.get("brand") or "").lower().strip()
     words = re.sub(r"[^a-z0-9]+", " ", str(item.get("name") or "").lower())

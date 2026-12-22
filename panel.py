@@ -15,7 +15,8 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 
 from catalog import format_price, normalise_selection, stock_label, toggle_always, toggle_selection
-from logos import BRANDS, display_slots, show_stock
+from autoemoji import SLOT_MATCH
+from logos import BRANDS, PAYMENTS, display_slots, show_stock
 from core import MIN_INTERVAL, cleared_safety, safety_status
 from render import (
     EMOJI_SLOTS, FOOTER_MODES, headline_pool, normalise_brand_emojis,
@@ -242,16 +243,20 @@ def selected_screen(settings, state, page=0, catalog_by_key=None):
 
 
 def logo_setup_screen(settings):
-    count = len(display_slots(settings).get("_brand_pack") or {})
+    pack = display_slots(settings).get("_brand_pack") or {}
+    count = len(BRANDS.keys() & pack.keys()) if isinstance(pack, dict) else 0
+    paid = len(PAYMENTS.keys() & pack.keys()) if isinstance(pack, dict) else 0
     return Screen(
-        f"🏷 Product logos · {count} saved\n"
-        f"Confirm karne par bot {len(BRANDS)} supported brands ka public Telegram "
-        "custom emoji pack banayega ya existing pack reuse karega. "
+        f"🏷 Product logos · {count}/{len(BRANDS)} saved\n"
+        f"Payment logos · {paid}/2 saved\n\n"
+        "Confirm karne par public Telegram emoji pack banega. "
+        "Pehle se pack hai toh missing Binance Pay aur UPI logos usi mein judenge. "
         "Pack aapke Telegram account ka hoga aur link se share ho sakta hai. "
         "Sirf wahi logos use karein jinki permission hai.\n\n"
-        "Static logos Simple Icons se aayenge. Manual overrides pehle rahenge. "
+        "Product logos Simple Icons se aayenge. Manual overrides pehle rahenge. "
         "Baaki products par normal emoji dikhega. Group mein test post nahi jayega.",
         [[("✅ Create / sync public pack", "create_logos")],
+         [("🟡 Binance Pay", "emoji_slot:binance"), ("📲 UPI", "emoji_slot:upi")],
          [("✍️ Set one product manually", "brand_list")], _back()])
 
 
@@ -272,7 +277,7 @@ def emojis_screen(settings):
              _back()]
     return Screen(
         "⭐ Premium emojis + automatic product icons\n"
-        f"Auto slots: {len(auto)}/{len(EMOJI_SLOTS)} packs se mile · "
+        f"Auto slots: {len(auto)}/{len(SLOT_MATCH)} packs se mile · "
         f"manual override: {len(slots)} (⭐ manual, 🤖 auto)\n"
         "Logo ID na ho toh normal emoji dikhega. Product logos se "
         "logo pack set karo ya ek product ka custom emoji bhejo.",
@@ -282,6 +287,8 @@ def emojis_screen(settings):
 def emoji_slot_screen(settings, slot):
     slots = normalise_emoji_slots(settings.get("emoji_slots"))
     current = slots.get(slot)
+    if slot in PAYMENTS and not current:
+        current = (display_slots(settings).get("_brand_pack") or {}).get(slot)
     return Screen(
         f"⭐ Slot: {slot} (fallback {EMOJI_SLOTS[slot]})\n"
         f"Status: {'premium emoji set hai' if current else 'set nahi hai'}",
@@ -469,7 +476,10 @@ def apply_callback(data, settings, state):
         return Transition(patch={"auto_logos": value}, screen="emojis",
                           notice=f"Auto logos: {'ON' if value else 'OFF'}")
     if data.startswith("emoji_slot:"):
-        return Transition(screen="emoji_slot", slot=data.split(":", 1)[1])
+        slot = data.split(":", 1)[1]
+        if slot not in EMOJI_SLOTS:
+            return Transition(screen="emojis", notice="Ye slot ab use nahi hota.")
+        return Transition(screen="emoji_slot", slot=slot)
     if data.startswith("emoji_clear:"):
         slot = data.split(":", 1)[1]
         slots = display_slots(settings)
@@ -518,7 +528,7 @@ PROMPT_TEXTS = {
     "headlines": ("Apni headlines bhejo, EK line me EK headline "
                   "(Enter dabakar agli line). Ye default pool ko replace "
                   "kar dengi. URL mat likhna. Example:\n"
-                  "🔥 BIG SALE IS LIVE\n💎 ALL PRODUCTS AT LOW PRICE"),
+                  "🔥 BIG SALE IS LIVE\nPREMIUM PICKS"),
 }
 
 

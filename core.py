@@ -13,7 +13,7 @@ import random
 import time
 from dataclasses import dataclass, field
 
-from logos import show_stock, with_logos
+from logos import PAYMENTS, display_slots, show_stock, with_logos
 from autoemoji import logo_source_counts, merge_slots
 from catalog import CatalogError, normalise_selection, select_products
 from render import (
@@ -237,6 +237,11 @@ def build_plan(settings, products):
     slots = merge_slots(
         normalise_emoji_slots(settings.get("emoji_slots")),
         normalise_emoji_slots(settings.get("auto_emoji_slots")))
+    pack = display_slots(settings).get("_brand_pack")
+    if isinstance(pack, dict):
+        for slug in PAYMENTS:
+            if slug in pack:
+                slots.setdefault(slug, pack[slug])
     brands = normalise_brand_emojis(settings.get("brand_emojis"))
     auto_logos = settings.get("auto_logos", True) is not False
     items = with_logos(items, settings)

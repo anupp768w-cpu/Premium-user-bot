@@ -32,23 +32,24 @@ jata hai. Changes bina restart agle cycle se apply hote hain.
 
 ```
 🔥 𝗖𝗨𝗣𝗣𝗢𝗡𝗦 𝗦𝗧𝗢𝗥𝗘 🔥
-Cuppons Store — Live Prices
-━━━━━━━━━━━━━━━━━━
-🏷️ AI Tools
-🤖 ChatGPT Plus 1M — 💎 1.615 USDT · ✅ 12 in stock
-✂️ CapCut Pro 30D — 💎 3.00 USDT · ⚠️ Low stock · only 3 left
-
-🏷️ Music
-🎵 Spotify 3 Months — 💎 0.50 USDT · ❌ Sold out
-━━━━━━━━━━━━━━━━━━
-🛒 Buy here: @TheCupponsStoreBot
-Prices update live · stock limited — order before it sells out!
+──────────────────
+🤖 ChatGPT Plus 1M — 1.615 USDT
+✂️ CapCut Pro 30D — 3.00 USDT
+🎵 Spotify 3 Months — 0.50 USDT · ❌ Sold out
+──────────────────
+Pay via  🟡 Binance Pay  ·  📲 UPI
+🛒 Order via @TheCupponsStoreBot
 ```
 
-Divided sections, **ek line par ek hi product**, koi URL nahi, koi
-button nahi. Har product ke liye tum decide karte ho: stock khatam par
-list se hide ho (restock par automatic wapas) ya **Sold out** mark ke
-saath dikhta rahe.
+Products selected order mein dikhte hain. Har price bold hai. Is example mein
+**Show stock** OFF hai. Zero stock wale products sirf Always Show par dikhte hain.
+
+**Payment logos** ke liye `/panel` → **Product logos** → **Create / sync public pack**.
+Agar pehle se pack hai to confirm karne par sirf missing payment marks judenge.
+Existing product IDs same rehte hain. Bina public pack ke bhi **Binance Pay** ya
+**UPI** ka button tap karke apna Telegram custom emoji set kar sakte ho.
+Logo ID na hone par 🟡 aur 📲 fallback hain. Payment line sirf information hai.
+Bot koi payment collect nahi karta aur UPI ke liye conversion nahi karta.
 
 Live price store website ke public catalog se aata hai
 (`https://cupponsstore.shop/w/api/products`, `usd` = final sell price),
@@ -128,7 +129,7 @@ post nahi hota — aur panel bot tumhe alert bhejta hai.
   confirm karo jab in logos ko use karne ki permission ho. Telegram
   admin account ke naam se ek shareable custom emoji pack banega.
   Ismein Simple Icons ke 28 supported brands ke available static logos
-  honge. Existing pack ho toh bot uske emoji IDs dubara padhega.
+  aur do payment marks honge. Sync karne par bot logo IDs dubara padhega.
   Product names, inventory aur prices pack mein nahi jaate.
 - Bina pack banaye bhi **Set one product manually** se selected
   product par Telegram custom emoji lag sakta hai. Ye setting store
@@ -142,7 +143,7 @@ post nahi hota — aur panel bot tumhe alert bhejta hai.
 - **Premium slot emojis automatic**: startup par (aur pehli zaroorat par)
   userbot known custom-emoji packs (`FinanceEmoji`, `NewsEmoji`,
   `EffectEmoji`, `VariousAnimations9`, `TONEmoji`, `ApplicationEmoji`,
-  `streaming_emojis`) se header/category/product/price/stock/low-stock/
+  `streaming_emojis`) se header/product/stock/low-stock/
   sold-out/footer ke premium emojis khud dhoondh kar cache kar leta hai.
   Har cycle fetch nahi hota. Panel → **⭐ Premium emojis** →
   **🔄 Auto Premium Emojis** se kabhi bhi refresh kar sakte ho.
@@ -171,9 +172,9 @@ nahi), taaki group walo ko har baar ek jaisa message na lage:
 
 ```
 🔥 𝗖𝗨𝗣𝗣𝗢𝗡𝗦 𝗦𝗧𝗢𝗥𝗘 🔥
-🔥 𝗦𝗔𝗟𝗘 · 𝗦𝗔𝗟𝗘 · 𝗦𝗔𝗟𝗘 🔥
-🔥 💎 𝗔𝗟𝗟 𝗣𝗥𝗢𝗗𝗨𝗖𝗧𝗦 𝗔𝗧 𝗟𝗢𝗪 𝗣𝗥𝗜𝗖𝗘 🔥
-🔥 ⚡ 𝗣𝗥𝗘𝗠𝗜𝗨𝗠 𝗔𝗣𝗣𝗦 — 𝗟𝗢𝗪𝗘𝗦𝗧 𝗣𝗥𝗜𝗖𝗘𝗦 🔥
+🔥 𝗣𝗥𝗘𝗠𝗜𝗨𝗠 𝗣𝗜𝗖𝗞𝗦 🔥
+🔥 𝗧𝗢𝗗𝗔𝗬’𝗦 𝗣𝗥𝗜𝗖𝗘𝗦 🔥
+🔥 𝗦𝗧𝗢𝗥𝗘 𝗦𝗘𝗟𝗘𝗖𝗧𝗜𝗢𝗡 🔥
 ... (kul 10 default headlines, rotation automatic)
 ```
 

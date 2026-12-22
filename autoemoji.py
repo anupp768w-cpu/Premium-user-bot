@@ -26,9 +26,7 @@ AUTO_PACKS = (
 # hota hai. Variation selector (U+FE0F) ignore hota hai.
 SLOT_MATCH = {
     "header": ["🔥", "💥", "🚀", "⭐", "🌟", "✨"],
-    "category": ["🏷️", "🏷", "📂", "🗂️", "🗂", "📁", "🔖", "📋"],
     "product": ["🛍️", "🛍", "🛒", "🎁", "📦", "🏪"],
-    "price": ["💎", "💠", "💰", "💵", "🪙", "💲", "💸"],
     "stock": ["✅", "✔️", "✔", "☑️", "🟢", "👍"],
     "low_stock": ["⚠️", "⚠", "🚨", "❗", "⏳", "🔴"],
     "sold_out": ["❌", "✖️", "✖", "🚫", "⛔", "🛑"],
@@ -38,9 +36,7 @@ SLOT_MATCH = {
 # Kaunsa pack pehle try ho, per slot (store theme THEME_PREF jaisa).
 SLOT_PACK_PREF = {
     "header": ["EffectEmoji", "VariousAnimations9", "FinanceEmoji"],
-    "category": ["FinanceEmoji", "NewsEmoji", "ApplicationEmoji"],
     "product": ["FinanceEmoji", "EffectEmoji", "ApplicationEmoji"],
-    "price": ["FinanceEmoji", "TONEmoji", "EffectEmoji"],
     "stock": ["VariousAnimations9", "EffectEmoji"],
     "low_stock": ["VariousAnimations9", "EffectEmoji", "NewsEmoji"],
     "sold_out": ["VariousAnimations9", "EffectEmoji"],
@@ -50,7 +46,7 @@ SLOT_PACK_PREF = {
 # Canonical unicode fallback per slot (render.EMOJI_SLOTS se sync rakho;
 # yahan duplicate isliye hai taaki ye module render par depend na kare).
 SLOT_FALLBACK = {
-    "header": "🔥", "category": "🏷️", "product": "🛍️", "price": "💎",
+    "header": "🔥", "product": "🛍️",
     "stock": "✅", "low_stock": "⚠️", "sold_out": "❌", "footer": "🛒",
 }
 

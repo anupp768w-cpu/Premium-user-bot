@@ -6,7 +6,7 @@ import re
 
 import httpx
 
-from logos import BRANDS
+from logos import BRANDS, PACK_EMOJIS, PAYMENTS
 
 # Slugs that have moved or disappeared from the current Simple Icons CDN.
 LEGACY = {
@@ -42,6 +42,33 @@ def icon_png(slug, markup):
     return svg_to_bytes(svg_string=svg, skip_system_fonts=True)
 
 
+def payment_png(slug):
+    """Telegram custom emoji artwork, with contrast in dark and light themes."""
+    from resvg_py import svg_to_bytes
+
+    # Binance mark from Simple Icons. UPI uses the orange/green mark from
+    # https://commons.wikimedia.org/wiki/File:UPI-Logo-vector.svg
+    if slug == "binance":
+        bg = "#171B24"
+        mark = ('<path fill="#F0B90B" transform="translate(10 10) scale(3.33333)" '
+                'd="M12 0l7.35 7.35-2.72 2.72L12 5.43l-4.63 4.64-2.72-2.72Z'
+                'M0 12l2.72-2.72L5.44 12l-2.72 2.72Z'
+                'M9.28 12L12 9.28 14.72 12 12 14.72Z'
+                'M18.56 12l2.72-2.72L24 12l-2.72 2.72Z'
+                'M12 24l-7.35-7.35 2.72-2.72L12 18.57l4.63-4.64 2.72 2.72Z"/>')
+    elif slug == "upi":
+        bg = "#FFFFFF"
+        mark = ('<g transform="translate(55 8) scale(.865)">'
+                '<path fill="#27803B" d="M0 0l24.414 48.553-51.322 48.54Z"/>'
+                '<path fill="#E9661C" d="M-17.114 0l24.396 48.553-51.343 48.54Z"/></g>')
+    else:
+        raise ValueError("Unknown payment mark")
+    return svg_to_bytes(svg_string=(
+        '<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100">'
+        f'<rect width="100" height="100" rx="22" fill="{bg}"/>{mark}</svg>'),
+        skip_system_fonts=True)
+
+
 async def download_icons(client):
     limit = asyncio.Semaphore(4)
 
@@ -53,8 +80,6 @@ async def download_icons(client):
 
     results = await asyncio.gather(*(download(s) for s in BRANDS), return_exceptions=True)
     icons = dict(item for item in results if isinstance(item, tuple))
-    if not icons:
-        raise PackError("Logo download fail. Simple Icons access check karke retry karo.")
     return icons
 
 
@@ -85,7 +110,7 @@ def _telegram(token, method, fields, files=None):
 def pack_entries(sticker_set):
     if not sticker_set or sticker_set.get("sticker_type") != "custom_emoji":
         raise PackError("Telegram logo pack abhi nahi mila. Dobara sync karo.")
-    slugs = {emoji: slug for slug, emoji in BRANDS.items()}
+    slugs = {emoji: slug for slug, emoji in PACK_EMOJIS.items()}
     entries = {}
     for sticker in sticker_set["stickers"]:
         alt = sticker.get("emoji") or ""
@@ -106,17 +131,33 @@ async def sync_pack(client, token, admin_id, username):
     async def api(method, data, files=None):
         return await asyncio.to_thread(_telegram, token, method, data, files)
 
+    def sticker(slug):
+        return {"sticker": "attach://" + slug, "format": "static",
+                "emoji_list": [PACK_EMOJIS[slug]], "keywords": [slug]}
+
+    owner = {"name": name, "user_id": str(admin_id)}
     current = await api("getStickerSet", {"name": name})
     if current is None:
         icons = await download_icons(client)
-        files, stickers = {}, []
-        for slug, png in icons.items():
-            files[slug] = (slug + ".png", png, "image/png")
-            stickers.append({"sticker": "attach://" + slug, "format": "static",
-                             "emoji_list": [BRANDS[slug]], "keywords": [slug]})
+        icons.update({slug: payment_png(slug) for slug in PAYMENTS})
+        files = {slug: (slug + ".png", png, "image/png") for slug, png in icons.items()}
         await api("createNewStickerSet", {
-            "name": name, "user_id": str(admin_id), "title": "Product Logos",
-            "sticker_type": "custom_emoji", "stickers": json.dumps(stickers),
+            **owner, "title": "Product Logos", "sticker_type": "custom_emoji",
+            "stickers": json.dumps([sticker(slug) for slug in icons]),
         }, files)
-        current = await api("getStickerSet", {"name": name})
-    return pack_entries(current), name
+    else:
+        # Older packs contain only product logos. Upgrade them in place
+        # when the admin explicitly confirms sync, preserving existing IDs.
+        existing = pack_entries(current)
+        missing = [slug for slug in PAYMENTS if slug not in existing]
+        if not missing:
+            return existing, name
+        for slug in missing:
+            await api("addStickerToSet", {
+                **owner, "sticker": json.dumps(sticker(slug)),
+            }, {slug: (slug + ".png", payment_png(slug), "image/png")})
+
+    entries = pack_entries(await api("getStickerSet", {"name": name}))
+    if not all(slug in entries for slug in PAYMENTS):
+        raise PackError("Payment logo IDs abhi nahi mili. Thodi der baad sync karo.")
+    return entries, name
