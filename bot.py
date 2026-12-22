@@ -681,11 +681,19 @@ async def _health(reader, writer):
 
 
 async def main():
-    global user_client, control_bot, http
+    global http
     logging.basicConfig(level=logging.INFO,
                         format="%(asctime)s %(levelname)s %(message)s")
-    http = httpx.AsyncClient(timeout=20)
-    user_client = TelegramClient(StringSession(SESSION_STRING), API_ID, API_HASH)
+    # Enter once, before any background task can make a Supabase request.
+    async with httpx.AsyncClient(timeout=20) as http:
+        await run_bot()
+
+
+async def run_bot():
+    global user_client, control_bot
+    user_client = TelegramClient(
+        StringSession(SESSION_STRING), API_ID, API_HASH, device_model="Premium Userbot"
+    )
     await user_client.connect()
     if not await user_client.is_user_authorized():
         raise SystemExit("SESSION_STRING authorized nahi hai. "
@@ -695,24 +703,22 @@ async def main():
     user_client.add_event_handler(
         on_saved_command, events.NewMessage(chats="me", outgoing=True))
 
-    tasks = [asyncio.create_task(poster_loop()),
-             # Startup par premium slots automatic (background, poster
-             # block nahi hota; fail ho to unicode fallback).
-             asyncio.create_task(fetch_auto_emoji_slots()),
-             asyncio.create_task(user_client.run_until_disconnected())]
     if CONTROL_BOT_TOKEN and ADMIN_ID:
         control_bot = TelegramClient(StringSession(), API_ID, API_HASH)
         await control_bot.start(bot_token=CONTROL_BOT_TOKEN)
         control_bot.add_event_handler(on_panel_callback, events.CallbackQuery())
         control_bot.add_event_handler(on_panel_message, events.NewMessage())
-        tasks.append(asyncio.create_task(control_bot.run_until_disconnected()))
         log.info("control panel bot ready (admin only)")
         await alert("🎛️ Userbot chal gaya. Panel kholne ke liye /panel bhejo.")
     else:
         log.warning("CONTROL_BOT_TOKEN/ADMIN_ID set nahi hai - inline panel band hai, "
                     "Saved Messages commands chalenge.")
     server = await asyncio.start_server(_health, "0.0.0.0", PORT)
-    async with server, http:
+    async with server:
+        tasks = [poster_loop(), fetch_auto_emoji_slots(),
+                 user_client.run_until_disconnected()]
+        if control_bot is not None:
+            tasks.append(control_bot.run_until_disconnected())
         await asyncio.gather(*tasks)
 
 
