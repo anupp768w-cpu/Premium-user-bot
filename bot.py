@@ -505,14 +505,20 @@ async def setup_logos(chat_id):
         await control_bot.send_message(chat_id, "🏷 Telegram logo pack check kar raha hoon…")
         try:
             me = await control_bot.get_me()
-            entries, name = await sync_pack(http, CONTROL_BOT_TOKEN, ADMIN_ID, me.username)
+            entries, name = await sync_pack(CONTROL_BOT_TOKEN, ADMIN_ID, me.username)
             # Read again after the network operations so a stock toggle isn't lost.
             slots = display_slots(await load_settings())
             slots["_brand_pack"] = entries
             await save_settings({"emoji_slots": slots, "auto_logos": True})
-            message = (f"✅ {len(entries)}/{len(PACK_EMOJIS)} logos saved, including Binance Pay and UPI. Auto Logos ON.\n"
-                       f"https://t.me/addemoji/{name}\n"
-                       "Saved Messages mein /preview bhejo. Missing logo manually set kar sakte ho.")
+            missing = [slug for slug in PACK_EMOJIS if slug not in entries]
+            if missing:
+                message = (f"⚠️ {len(entries)}/{len(PACK_EMOJIS)} logos saved. "
+                           f"Pending: {', '.join(missing)}.\n"
+                           "Thodi der baad Create / sync public pack dobara tap karo.")
+            else:
+                message = (f"✅ {len(entries)}/{len(PACK_EMOJIS)} logos saved. Auto Logos ON.\n"
+                           "Saved Messages mein /preview bhejo.")
+            message += f"\nhttps://t.me/addemoji/{name}"
         except PackError as exc:
             message = str(exc)
         except Exception as exc:

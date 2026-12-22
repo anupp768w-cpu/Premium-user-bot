@@ -45,7 +45,7 @@ Products selected order mein dikhte hain. Har price bold hai. Is example mein
 **Show stock** OFF hai. Zero stock wale products sirf Always Show par dikhte hain.
 
 **Payment logos** ke liye `/panel` → **Product logos** → **Create / sync public pack**.
-Agar pehle se pack hai to confirm karne par sirf missing payment marks judenge.
+Agar pehle se pack hai to confirm karne par missing product aur payment logos usi pack mein judenge.
 Existing product IDs same rehte hain. Bina public pack ke bhi **Binance Pay** ya
 **UPI** ka button tap karke apna Telegram custom emoji set kar sakte ho.
 Logo ID na hone par 🟡 aur 📲 fallback hain. Payment line sirf information hai.
@@ -128,8 +128,12 @@ post nahi hota — aur panel bot tumhe alert bhejta hai.
 - **/panel → 🏷 Product logos → Create / sync public pack** sirf tab
   confirm karo jab in logos ko use karne ki permission ho. Telegram
   admin account ke naam se ek shareable custom emoji pack banega.
-  Ismein Simple Icons ke 28 supported brands ke available static logos
-  aur do payment marks honge. Sync karne par bot logo IDs dubara padhega.
+  Ismein 28 brand logos, MUSE AI ka M monogram aur do payment marks hain.
+  Logo files bot ke saath aati hain. Agar Telegram beech mein rok de toh
+  kuch der baad sync dobara karo. Jo logos aa chuke hain, bot unhe skip karega.
+  Brand artwork in `brand_icons.json` comes from [Simple Icons](https://simpleicons.org/),
+  including version 11.15.0 for older marks. The M monogram is a placeholder.
+  Use brands according to their owners’ guidelines.
   Product names, inventory aur prices pack mein nahi jaate.
 - Bina pack banaye bhi **Set one product manually** se selected
   product par Telegram custom emoji lag sakta hai. Ye setting store

@@ -5,7 +5,7 @@ from unittest.mock import patch, AsyncMock
 
 from catalog import parse_catalog
 from core import build_plan, merge_settings
-from logo_pack import PackError, _telegram, icon_png, pack_entries, payment_png, sync_pack
+from logo_pack import PackError, _telegram, icon_png, pack_entries, pack_images, payment_png, sync_pack
 from logos import PACK_EMOJIS
 from logos import brand_slug, show_stock
 from panel import PanelState, apply_callback, home_screen, logo_setup_screen
@@ -113,7 +113,7 @@ class DisplayTests(unittest.TestCase):
         for title, slug in [("Express VPN 30 Days", "expressvpn"),
                             ("Codex Phone Verification CDK", "openai"),
                             ("Amazon prime Vedio 6m", "primevideo"),
-                            ("MUSE AI", ""), ("New PayPal Account", "paypal")]:
+                            ("MUSE AI", "museai"), ("New PayPal Account", "paypal")]:
             self.assertEqual(brand_slug({"name": title}), slug)
         self.assertEqual(brand_slug({"name": "unknown", "brand": "spotify"}), "spotify")
 
@@ -146,42 +146,75 @@ class DisplayTests(unittest.TestCase):
             self.assertIn(b'filename="claude.png"', conn.request.call_args.kwargs["body"])
 
 
-class LogoSyncTests(unittest.IsolatedAsyncioTestCase):
-    async def test_pack_is_created_only_once(self):
-        existing = {"sticker_type": "custom_emoji", "stickers": [
-            {"emoji": "🟠", "custom_emoji_id": "1000000000000"},
-            {"emoji": "🟡", "custom_emoji_id": "1000000000001"},
-            {"emoji": "📲", "custom_emoji_id": "1000000000002"}]}
-        async def inline(func, *args):
-            return func(*args)
+def telegram_set(slugs):
+    stickers = [{"emoji": alt, "custom_emoji_id": str(1000000000000 + i)}
+                for i, (name, alt) in enumerate(PACK_EMOJIS.items()) if name in slugs]
+    return {"sticker_type": "custom_emoji", "stickers": stickers}
 
+
+async def inline(func, *args):
+    return func(*args)
+
+
+class LogoSyncTests(unittest.IsolatedAsyncioTestCase):
+    def test_bundled_artwork(self):
+        images = pack_images(PACK_EMOJIS)
+        self.assertEqual(set(images), set(PACK_EMOJIS))
+        self.assertEqual(len(set(images.values())), len(images))
+        for png in images.values():
+            self.assertEqual(struct.unpack(">II", png[16:24]), (100, 100))
+            self.assertLess(len(png), 64 * 1024)
+
+    async def test_pack_is_created_only_once(self):
+        full = telegram_set(PACK_EMOJIS)
         with (patch("logo_pack.asyncio.to_thread", inline),
-              patch("logo_pack._telegram", side_effect=[None, True, existing, existing]) as api,
-              patch("logo_pack.download_icons", AsyncMock(return_value={"claude": b"png"})) as download):
-            first = await sync_pack(None, "dummy", 123, "ExampleBot")
-            second = await sync_pack(None, "dummy", 123, "ExampleBot")
+              patch("logo_pack._telegram", side_effect=[None, True, full, full]) as api):
+            first = await sync_pack("dummy", 123, "ExampleBot")
+            second = await sync_pack("dummy", 123, "ExampleBot")
         self.assertEqual(first, second)
-        self.assertEqual(first[0]["claude"]["id"], "1000000000000")
         self.assertEqual(api.call_args_list[1].args[1], "createNewStickerSet")
         self.assertEqual(api.call_args_list[1].args[2]["user_id"], "123")
         self.assertEqual(api.call_count, 4)
-        download.assert_awaited_once()
+        self.assertEqual(set(api.call_args_list[1].args[3]), set(PACK_EMOJIS))
 
-        self.assertEqual(set(api.call_args_list[1].args[3]), {"claude", "binance", "upi"})
-
-    async def test_existing_pack_appends_only_missing_payment_marks(self):
-        original = [{"emoji": "🟠", "custom_emoji_id": "110"},
-                    {"emoji": "🟡", "custom_emoji_id": "111"}]
-        current = {"sticker_type": "custom_emoji", "stickers": original}
-        updated = dict(current, stickers=original + [{"emoji": "📲", "custom_emoji_id": "112"}])
-
-        async def inline(func, *args):
-            return func(*args)
-
+    async def test_existing_pack_repairs_products_with_payments_already_present(self):
+        old = {"openai", "linkedin", "primevideo", "binance", "upi",
+               "adobe", "canva", "microsoft", "windows"}
+        missing = set(PACK_EMOJIS) - old
+        responses = [telegram_set(old)] + [True] * len(missing) + [telegram_set(PACK_EMOJIS)]
         with (patch("logo_pack.asyncio.to_thread", inline),
-              patch("logo_pack._telegram", side_effect=[current, True, updated]) as api):
-            saved, _ = await sync_pack(None, "dummy", 123, "ExampleBot")
-        self.assertEqual(saved["claude"]["id"], "110")
-        self.assertEqual(saved["upi"]["id"], "112")
-        self.assertEqual(api.call_args_list[1].args[1], "addStickerToSet")
-        self.assertEqual(set(api.call_args_list[1].args[3]), {"upi"})
+              patch("logo_pack.asyncio.sleep", AsyncMock()),
+              patch("logo_pack._telegram", side_effect=responses) as api):
+            saved, _ = await sync_pack("dummy", 123, "ExampleBot")
+        uploads = api.call_args_list[1:-1]
+        self.assertTrue(all(call.args[1] == "addStickerToSet" for call in uploads))
+        self.assertEqual({next(iter(call.args[3])) for call in uploads}, missing)
+        products = parse_catalog({"ok": True, "products": [
+            {"key": str(i), "name": name, "stock": 1, "usd": 1} for i, name in enumerate([
+                "100$ API Claude - 30 days", "API CLAUDE 10M", "Gemini Plus 12m Links",
+                "Apple Music 5m", "Spotify 3m Reedem Link", "Codex Phone Verification CDK",
+                "MUSE AI 4B STABLE ACCOUNT", "Linkedin Career 3m", "New PayPal Account",
+                "Amazon prime Vedio 6m", "Amazon Prime Video 1m", "Express VPN 30 Days",
+                "Proton Vpn 14 28 Days", "ChatGPT Plus 1-Month Private Account Icloud UPI - NW"
+            ])
+        ]})
+        settings = merge_settings({"selected": [p["key"] for p in products],
+                                   "emoji_slots": {"_brand_pack": pack_entries(telegram_set(old))}})
+        self.assertEqual(build_plan(settings, products).logo_counts,
+                         {"pack": 5, "brand": 7, "category": 2})
+        settings["emoji_slots"]["_brand_pack"] = saved
+        self.assertEqual(build_plan(settings, products).logo_counts, {"pack": 14})
+
+    async def test_interrupted_sync_resumes_without_duplicates(self):
+        old = telegram_set(set(PACK_EMOJIS) - {"upi", "claude"})
+        partial = telegram_set(set(PACK_EMOJIS) - {"claude"})
+        responses = [old, True, PackError("limit"), partial, partial, True, telegram_set(PACK_EMOJIS)]
+        with (patch("logo_pack.asyncio.to_thread", inline),
+              patch("logo_pack.asyncio.sleep", AsyncMock()),
+              patch("logo_pack._telegram", side_effect=responses) as api):
+            saved, _ = await sync_pack("dummy", 123, "ExampleBot")
+            self.assertIn("upi", saved)
+            self.assertNotIn("claude", saved)
+            saved, _ = await sync_pack("dummy", 123, "ExampleBot")
+        self.assertEqual(set(saved), set(PACK_EMOJIS))
+        self.assertEqual(set(api.call_args_list[5].args[3]), {"claude"})

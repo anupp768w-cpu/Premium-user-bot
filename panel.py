@@ -250,10 +250,10 @@ def logo_setup_screen(settings):
         f"🏷 Product logos · {count}/{len(BRANDS)} saved\n"
         f"Payment logos · {paid}/2 saved\n\n"
         "Confirm karne par public Telegram emoji pack banega. "
-        "Pehle se pack hai toh missing Binance Pay aur UPI logos usi mein judenge. "
+        "Pehle se pack hai toh missing product aur payment logos usi mein judenge. "
         "Pack aapke Telegram account ka hoga aur link se share ho sakta hai. "
         "Sirf wahi logos use karein jinki permission hai.\n\n"
-        "Product logos Simple Icons se aayenge. Manual overrides pehle rahenge. "
+        "MUSE AI ke liye M icon hai. Manual overrides pehle rahenge. "
         "Baaki products par normal emoji dikhega. Group mein test post nahi jayega.",
         [[("✅ Create / sync public pack", "create_logos")],
          [("🟡 Binance Pay", "emoji_slot:binance"), ("📲 UPI", "emoji_slot:upi")],

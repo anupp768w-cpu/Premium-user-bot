@@ -8,6 +8,7 @@ BRANDS = {
     "claude": "🟠", "googlegemini": "✨", "applemusic": "🍎", "spotify": "🎵",
     "openai": "🤖", "paypal": "💳", "linkedin": "💼", "primevideo": "📺",
     "expressvpn": "🔒", "protonvpn": "🔐", "steam": "🎮", "adobe": "🔴",
+    "museai": "🟣",
     "autodesk": "📐", "coursera": "🎓", "figma": "🎨", "microsoft": "💻",
     "notion": "📝", "udemy": "📚", "windows": "🔷", "surfshark": "🦈",
     "canva": "🖌", "duolingo": "🦉", "nordvpn": "🏔", "youtube": "▶",
@@ -29,7 +30,7 @@ def brand_slug(item):
         return brand
     for term, slug in (
         ("chat ?gpt|codex|openai", "openai"), ("gemini", "googlegemini"),
-        ("apple music", "applemusic"), ("express ?vpn", "expressvpn"),
+        ("muse ?ai", "museai"), ("apple music", "applemusic"), ("express ?vpn", "expressvpn"),
         ("proton ?vpn", "protonvpn"), ("nord ?vpn", "nordvpn"),
         ("pay ?pal", "paypal"), ("eleven ?labs", "elevenlabs"),
     ):
