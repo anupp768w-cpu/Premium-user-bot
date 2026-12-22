@@ -21,6 +21,7 @@ import logging
 import os
 import secrets
 import time
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 
 import httpx
@@ -604,33 +605,37 @@ async def confirm_muse(event, code):
 async def on_design(event, data):
     """Edit only the private panel. Apply changes the design, never sends a post."""
     if event.chat_id != ADMIN_ID:
-        await event.answer("Private panel mein templates kholo.", alert=True)
+        await event.answer("Open the private panel to preview messages.", alert=True)
         return
     action, _, code = data.partition(":")
     settings = await load_settings()
     active = Design.current(settings)
-    draft = active if data == "design" else Design.parse(code)
+    words = action == "words"
+    draft = active if data in ("design", "words") else Design.parse(code)
+    if data in ("design", "words") and active.wording == "plain":
+        draft = replace(active, wording="match")
     if not draft:
-        await event.answer("Template dobara select karo.", alert=True)
+        await event.answer("Select a message again.", alert=True)
         return
     applying = action == "apply_design"
     if not applying:
-        await event.answer("Preview · " + draft.label + "\nApply design se save karo.")
+        hint = "Rotate changes the text after each regular post." if draft.wording == "rotate" else "Tap Apply to save changes."
+        await event.answer(f"Preview · {draft.label}\n{hint}")
     try:
         # A fresh catalog on open and Apply. Nearby style taps can reuse it.
         products = await fetch_products() if applying or not code else await catalog_cached()
         plan = build_plan({**settings, **draft.patch(settings)}, products)
     except (SkipCycle, CatalogError) as error:
         plan = None
-        reason = str(error) if isinstance(error, SkipCycle) else "Catalog load nahi hua. Retry karo."
+        reason = str(error) if isinstance(error, SkipCycle) else "Catalog unavailable. Please retry."
         if applying:
-            await event.answer("Design save nahi hua.", alert=True)
+            await event.answer("Changes were not saved.", alert=True)
     if applying and plan:
         await save_settings(draft.patch(settings))
         await event.answer("✅ Saved · " + draft.label)
         return await show_screen(event.chat_id, "home", edit_id=event.message_id)
 
-    rows = panel_mod.design_buttons(draft, active, valid=bool(plan))
+    rows = panel_mod.design_buttons(draft, active, valid=bool(plan), words=words)
     text = plan.text if plan else f"🎨 {draft.label}\n\n{reason}"
     buttons = _buttons(panel_mod.Screen(text, rows))
     premium = bool(plan) and await user_is_premium()
@@ -670,7 +675,7 @@ async def on_panel_callback(event):
     if data != "noop":
         panel_state.prompt = ""
         _muse_pending.clear()
-    if data == "design" or data.startswith(("design:", "apply_design:")):
+    if data in ("design", "words") or data.startswith(("design:", "words:", "apply_design:")):
         return await on_design(event, data)
     settings = await load_settings()
     transition = apply_callback(data, settings, panel_state)

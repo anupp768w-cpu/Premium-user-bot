@@ -15,6 +15,7 @@ from dataclasses import dataclass, field
 
 from logos import PAYMENTS, brand_slug, display_names, display_slots, show_stock, with_logos
 from design import Design
+from wording import message_text
 from autoemoji import logo_source_counts, merge_slots
 from catalog import CatalogError, normalise_selection, select_products
 from render import (
@@ -258,11 +259,15 @@ def build_plan(settings, products):
     items = with_logos(items, settings)
     headline = pick_headline(settings)  # rotating BIG sale headline
     design = Design.current(settings)
+    names = display_names(settings)
+    intro, action = message_text(design, int(settings.get("headline_index") or 0), items, names)
+    if action and footer and footer.get("label") == "Order via":
+        footer = {**footer, "label": action}
     text, entities = render_list(
         items, footer=footer, emoji_slots=slots, brand_emojis=brands,
         auto_logos=auto_logos, headline=headline, show_stock=show_stock(settings),
         layout=design.layout, template=design.template, style=design.style,
-        names=display_names(settings))
+        names=names, intro=intro)
     if len(text) > 4096:
         raise SkipCycle("List 4096 characters se badi hai. Compact layout, short names "
                         "ya kam products select karo.")
@@ -362,7 +367,7 @@ async def run_cycle(settings, fetch_products, sender, alert, save_state,
     await save_state(last_posted)
     # Success: error counter reset + agla headline (rotation persist).
     patch = {"safety": record_send_success(settings.get("safety"))}
-    if plan.headline:
+    if plan.headline or Design.current(settings).wording == "rotate":
         patch["headline_index"] = int(settings.get("headline_index") or 0) + 1
     await persist(patch)
     return message_id

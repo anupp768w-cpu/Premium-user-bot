@@ -53,14 +53,34 @@ Jo cheez type karni padti hai (group username, custom interval, footer
 text, premium emoji) wahan bot poochta hai, tum reply karte ho, save ho
 jata hai. Changes bina restart agle cycle se apply hote hain.
 
-## 🎨 Message templates & styles
+## ✍️ English message text
 
-Control bot ki private chat mein `/panel` → **Message templates & styles**
-kholo. Product select karne ke baad har tap par usi message mein preview
-badlega. Upar ki teen rows se template, agli do se header style aur phir
-spacing chuno. **Apply design** se regular aur Stars group ke liye design
-save hoga. **Panel** dabane se draft band hoga. **Saved design** se current
-settings wapas dekho. **Classic reset** ka preview bhi Apply ke baad save hota hai.
+Open the private control bot and select `/panel` → **Message text**. Preview a
+message with the selected products, then tap **Apply message**. Existing posts
+keep the original wording until you apply a change.
+
+- **Rotate** cycles through nine English messages using the same layout. A
+  successful regular post or edit advances the rotation. Previews, failed
+  sends and manual Stars posts leave the rotation unchanged.
+- **Match template** uses the message paired with the selected template.
+  Selecting another template also selects its message unless Rotate is on.
+- **List only** restores the original price list without an introduction.
+- Choose **Welcome**, **Budget**, **Featured**, **Compare**, **Selection**,
+  **Renewal**, **Plan guide**, **How to order** or **Quick pick** to keep one
+  message. Budget finds the cheapest available product. Featured uses the
+  first available product in your selected order. Both use live prices.
+
+Custom headlines and custom footers stay in place. The standard bot footer
+uses the order prompt from the selected message. All designs keep the same
+product order, stock visibility, payment methods and logo settings.
+
+## 🎨 Templates & styles
+
+Open **Templates & styles** to preview a layout, header and spacing. Switch
+between design and text using the buttons in the preview. **Apply design**
+or **Apply message** saves the entire draft. **Saved** restores the current
+settings and **Panel** leaves without saving. Each Stars post still needs
+a fresh manual confirmation.
 
 | Template | Product list |
 | --- | --- |
@@ -256,29 +276,12 @@ par **Telegram Premium** hona chahiye. Premium na ho ya pack fetch fail
 ho jaye to saaf unicode emoji/icon dikhega, layout nahi tootega aur
 poster rukega nahi.
 
-## 🔥 Rotating sale headlines — same message baar-baar nahi
+## 🔥 Headlines
 
-Har post ke upar **bade bold aksharon me sale headline** aata hai aur
-**har post par badal jata hai** (lagataar do post me same headline kabhi
-nahi), taaki group walo ko har baar ek jaisa message na lage:
-
-```
-🔥 𝗖𝗨𝗣𝗣𝗢𝗡𝗦 𝗦𝗧𝗢𝗥𝗘 🔥
-🔥 𝗣𝗥𝗘𝗠𝗜𝗨𝗠 𝗣𝗜𝗖𝗞𝗦 🔥
-🔥 𝗧𝗢𝗗𝗔𝗬’𝗦 𝗣𝗥𝗜𝗖𝗘𝗦 🔥
-🔥 𝗦𝗧𝗢𝗥𝗘 𝗦𝗘𝗟𝗘𝗖𝗧𝗜𝗢𝗡 🔥
-... (kul 10 default headlines, rotation automatic)
-```
-
-- Headline ke **dono taraf premium (animated) emoji** lagta hai.
-  Dhyan do: **text khud Telegram par animate nahi ho sakta** — animated
-  hissa premium emoji hi hai, bade akshar unicode bold se aate hain.
-- Koi deposit-bonus headline nahi, koi URL nahi, koi fake discount % nahi.
-- Panel → **🔥 Headlines**: on/off toggle (default ON), **Custom
-  headlines** (apni lines bhejo, ek line me ek headline — default pool
-  replace ho jayega), **Default par reset**. Preview me agla headline
-  dikhta hai. Rotation ki position save rehti hai, restart par bhi
-  wahi se aage badhta hai.
+**Headlines** controls the title independently. A custom list replaces the
+built-in titles. **List only** uses the original rotating titles. Turning
+headlines off keeps the store name and still allows message rotation.
+The rotation uses the existing `headline_index` setting.
 
 ## 🛑 Auto safety — account safe rahe
 

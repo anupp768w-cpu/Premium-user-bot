@@ -15,6 +15,8 @@ import re
 import unicodedata
 
 from logos import PAYMENTS, show_stock as stock_visible
+from design import Design
+from wording import message_pool
 from autoemoji import brand_icon_for
 from catalog import LOW_STOCK_AT, CatalogError, format_price, strip_urls
 
@@ -78,10 +80,15 @@ def normalise_headlines(raw):
 
 
 def headline_pool(settings):
-    """Custom pool set hai to wahi, warna default sale headlines."""
+    """Keep owner headlines ahead of message titles and the original list rotation."""
     custom = normalise_headlines((settings or {}).get("headlines"))
-    if custom or stock_visible(settings):
-        return custom or list(DEFAULT_HEADLINES)
+    if custom:
+        return custom
+    messages = message_pool(Design.current(settings))
+    if messages:
+        return [message.title for message in messages]
+    if stock_visible(settings):
+        return list(DEFAULT_HEADLINES)
     return [line for line in DEFAULT_HEADLINES if "𝗦𝗧𝗢𝗖𝗞" not in line]
 
 
@@ -351,7 +358,7 @@ def _stock(b, item, slots, sold_out):
 def render_list(items, footer=None, emoji_slots=None, brand_emojis=None,
                 store_name="Cuppons Store", auto_logos=True, headline=None,
                 show_stock=True, layout="spaced", names=None,
-                template="classic", style="original"):
+                template="classic", style="original", intro=""):
     """One premium list post -> (plain_text, entity_dicts)."""
     if not items:
         raise CatalogError("no selected products to post")
@@ -362,6 +369,8 @@ def render_list(items, footer=None, emoji_slots=None, brand_emojis=None,
     _header(b, slots, headline, store_name, style, len(items))
     rule = "\n" + RULES.get(style, DIVIDER)
     b.add(rule).add("\n")
+    if intro:
+        b.add(intro).add("\n\n")
     list_start, list_entity = b.offset, len(b.entities)
     featured = next((i for i, row in enumerate(items) if int(row.get("stock") or 0) > 0), None)
     for index, item in enumerate(items):

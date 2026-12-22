@@ -14,6 +14,7 @@ from design import Design, STYLES, TEMPLATES
 from logos import LAYOUTS
 from panel import PanelState, design_buttons, home_screen
 from render import utf16_len, utf16_slice
+from wording import message_text
 
 with patch.dict(os.environ, {
     "API_ID": "1", "API_HASH": "test", "SESSION_STRING": "test",
@@ -51,8 +52,14 @@ class DesignTests(unittest.TestCase):
                 self.assertEqual(Design.current(current), design)
                 self.assertEqual(Design.parse(design.code), design)
                 plan = build_plan(current, products)
-                text = plan.text
-                for item in ("🌙 Store picks", "Sold out", "Binance Pay", "UPI", "0.57 USDT",
+                # A featured product may also be named in the introduction.
+                # Verify each row exactly once in the list itself.
+                self.assertEqual(plan.text.count("🌙 Store picks"), 1)
+                intro, _ = message_text(design, 0, plan.items, {"muse": "MUSE 4B"})
+                self.assertTrue(intro)
+                self.assertEqual(plan.text.count(intro), 1)
+                text = plan.text.split(intro, 1)[1]
+                for item in ("Sold out", "Binance Pay", "UPI", "0.57 USDT",
                              "@TheCupponsStoreBot", "MUSE 4B"):
                     self.assertEqual(text.count(item), 1)
                 self.assertLess(text.index("Apple Music"), text.index("MUSE 4B"))
@@ -67,7 +74,7 @@ class DesignTests(unittest.TestCase):
                 slices = []
                 for entity in bot.to_telethon_entities(plan.entities, True):
                     bytes(entity)
-                    value = utf16_slice(text, entity.offset, entity.length)
+                    value = utf16_slice(plan.text, entity.offset, entity.length)
                     self.assertEqual(utf16_len(value), entity.length)
                     slices.append((type(entity), value))
                 self.assertIn((types.MessageEntityCustomEmoji, "🟣"), slices)
@@ -78,7 +85,7 @@ class DesignTests(unittest.TestCase):
                 if design.style == "studio":
                     self.assertIn("3 products", quotes.pop(0))
                 if design.style == "edition":
-                    self.assertIn("03 ITEMS", text)
+                    self.assertIn("03 ITEMS", plan.text)
                     self.assertLess(text.index("@TheCupponsStoreBot"), text.index("Binance Pay"))
                 expected = {"cards": 3, "spotlight": 1, "collection": 1}
                 self.assertEqual(len(quotes), expected.get(design.template, 0))
@@ -158,6 +165,22 @@ class PreviewTests(unittest.IsolatedAsyncioTestCase):
         await self.tap("apply_design:" + draft.code)
         self.save.assert_awaited_once_with(draft.patch(self.settings))
         self.home.assert_awaited_once()
+        self.control.send_message.assert_not_awaited()
+
+    async def test_message_text_previews_preserve_format_until_apply(self):
+        await self.tap("words")
+        preview = self.control.edit_message.await_args
+        self.assertIn("Looking for your next upgrade?", preview.args[2])
+        data = next(b.type.data.decode() for row in preview.kwargs["buttons"]
+                    for b in row if b.type.data.endswith(b":price"))
+        await self.tap(data)
+        preview = self.control.edit_message.await_args
+        self.assertIn("Start with MUSE 4B at 0.57 USDT", preview.args[2])
+        self.save.assert_not_awaited()
+        confirm = next(b.type.data.decode() for row in preview.kwargs["buttons"]
+                       for b in row if b.type.data.startswith(b"apply_design:"))
+        await self.tap(confirm)
+        self.save.assert_awaited_once_with(Design(wording="price").patch(self.settings))
         self.control.send_message.assert_not_awaited()
 
     async def test_invalid_or_nonprivate_preview_never_applies(self):

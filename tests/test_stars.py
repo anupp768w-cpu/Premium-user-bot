@@ -184,6 +184,15 @@ class StarsTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(self.panel.pending)
         self.assertFalse(self.client.sent)
 
+    async def test_message_rotation_never_spends_on_a_changed_preview(self):
+        self.settings["emoji_slots"]["_wording"] = "rotate"
+        self.settings["headlines_enabled"] = False
+        action, mid = await self.prepare()
+        self.settings["headline_index"] += 1
+        await self.tap(action, mid=mid)
+        self.assertFalse(self.client.sent)
+        self.assertIn("Naya preview", self.messages[-1][0])
+
     async def test_formatting_only_change_invalidates_paid_approval(self):
         self.settings["emoji_slots"]["_layout"] = "stacked"
         action, mid = await self.prepare()

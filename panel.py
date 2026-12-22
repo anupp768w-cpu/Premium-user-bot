@@ -16,7 +16,7 @@ from datetime import datetime, timedelta, timezone
 
 from catalog import format_price, normalise_selection, stock_label, strip_urls, toggle_always, toggle_selection
 from autoemoji import SLOT_MATCH
-from design import Design, STYLES, TEMPLATES
+from design import Design, STYLES, TEMPLATES, WORDING
 from logos import BRANDS, PAYMENTS, LAYOUTS, display_names, display_slots, layout_mode, show_stock
 from core import MIN_INTERVAL, cleared_safety, safety_status
 from render import (
@@ -99,7 +99,7 @@ def home_screen(settings, status_line="", now=None):
          ("🚀 Post now", "post_now")],
         [("⭐ Stars group · Manual only", "stars:menu")],
         [("👁 Preview", "preview"), ("🧪 Send Test", "send_test")],
-        [("🎨 Message templates & styles", "design")],
+        [("✍️ Message text", "words"), ("🎨 Templates & styles", "design")],
         [("🎨 Layout", "layout"), ("🟣 MUSE AI logo", "muse")],
         [("🛍 Products select", "products:0"), ("📌 Selected", "selected:0")],
         [(f"📦 Show stock: {'ON' if show_stock(settings) else 'OFF'}", "toggle_stock"),
@@ -123,24 +123,23 @@ def headlines_screen(settings):
     on = settings.get("headlines_enabled", True) is not False
     custom = normalise_headlines(settings.get("headlines"))
     pool = headline_pool(settings)
-    next_headline = pick_headline(settings) or "(headlines OFF hain)"
+    next_headline = pick_headline(settings) or "(headlines off)"
     text = (
-        "🔥 Rotating sale headlines\n"
+        "🔥 Headlines\n"
         f"Status: {'ON' if on else 'OFF'} · pool: {len(pool)} headlines "
-        f"({'tumhari custom' if custom else 'default sale wali'})\n"
-        f"Agla headline: {next_headline}\n"
-        "Har post par headline badlega, same headline lagataar do baar "
-        "nahi aayega. Dono taraf premium (animated) emoji lagega; text "
-        "khud Telegram par animate nahi ho sakta."
+        f"({'custom' if custom else 'built-in'})\n"
+        f"Next title: {next_headline}\n"
+        "Custom headlines take priority over message titles. "
+        "Select Message text → Rotate to change the body after each regular post."
     )
     if custom:
-        text += "\n\nTumhari headlines:\n" + "\n".join(
+        text += "\n\nYour headlines:\n" + "\n".join(
             f"{i + 1}. {h}" for i, h in enumerate(custom))
     rows = [
         [(f"🔥 Headlines: {'ON' if on else 'OFF'} (tap = toggle)",
           "toggle_headlines")],
-        [("✍️ Custom headlines set karo", "prompt:headlines")],
-        [("🔄 Default headlines par reset", "headlines_reset")],
+        [("✍️ Custom headlines", "prompt:headlines")],
+        [("🔄 Default headlines", "headlines_reset")],
         _back(),
     ]
     return Screen(text, rows)
@@ -247,24 +246,36 @@ def selected_screen(settings, state, page=0, catalog_by_key=None):
         "OFF = stock 0 par hide, restock par automatic wapas.", buttons)
 
 
-def design_buttons(draft, active, valid=True):
-    """Each preview button carries all three choices, even across restarts."""
-    def choices(field, options):
-        return [(("✓ " if key == getattr(draft, field) else "") + label,
-                 "design:" + replace(draft, **{field: key}).code)
-                for key, label in options.items()]
+def design_buttons(draft, active, valid=True, words=False):
+    """Carry both copy and layout in the private preview until explicitly applied."""
+    target = "words:" if words else "design:"
 
-    templates = choices("template", TEMPLATES)
-    styles = choices("style", STYLES)
-    rows = [options[i:i + 3] for options in (templates, styles)
-            for i in range(0, len(options), 3)]
-    rows.append(choices("layout", LAYOUTS))
+    def choices(field, options):
+        buttons = []
+        for key, label in options.items():
+            choice = replace(draft, **{field: key})
+            if field == "template" and draft.wording != "rotate":
+                choice = replace(choice, wording="match")
+            buttons.append((("✓ " if key == getattr(draft, field) else "") + label,
+                            target + choice.code))
+        return buttons
+
+    if words:
+        options = choices("wording", WORDING)
+        rows = [options[i:i + 3] for i in range(0, len(options), 3)]
+        rows.append([("🎨 Templates & styles", "design:" + draft.code)])
+    else:
+        rows = [[("✍️ Message text · " + WORDING[draft.wording], "words:" + draft.code)]]
+        for field, options in (("template", TEMPLATES), ("style", STYLES)):
+            buttons = choices(field, options)
+            rows.extend(buttons[i:i + 3] for i in range(0, len(buttons), 3))
+        rows.append(choices("layout", LAYOUTS))
     if valid and draft != active:
-        rows.append([("✅ Apply design", "apply_design:" + draft.code),
-                     ("↩ Saved design", "design")])
+        rows.append([("✅ Apply message" if words else "✅ Apply design", "apply_design:" + draft.code),
+                     ("↩ Saved", target + active.code)])
     elif not valid:
-        rows.append([("🛍 Products", "products:0"), ("🔄 Retry", "design:" + draft.code)])
-    rows.append([("⬅️ Panel", "home"), ("Classic reset", "design:" + Design().code)])
+        rows.append([("🛍 Products", "products:0"), ("🔄 Retry", target + draft.code)])
+    rows.append([("⬅️ Panel", "home"), ("Classic reset", "design:" + Design(wording="plain").code)])
     return rows
 
 
