@@ -13,6 +13,7 @@ import random
 import time
 from dataclasses import dataclass, field
 
+from logos import show_stock, with_logos
 from autoemoji import logo_source_counts, merge_slots
 from catalog import CatalogError, normalise_selection, select_products
 from render import (
@@ -238,10 +239,11 @@ def build_plan(settings, products):
         normalise_emoji_slots(settings.get("auto_emoji_slots")))
     brands = normalise_brand_emojis(settings.get("brand_emojis"))
     auto_logos = settings.get("auto_logos", True) is not False
+    items = with_logos(items, settings)
     headline = pick_headline(settings)  # rotating BIG sale headline
     text, entities = render_list(
         items, footer=footer, emoji_slots=slots, brand_emojis=brands,
-        auto_logos=auto_logos, headline=headline)
+        auto_logos=auto_logos, headline=headline, show_stock=show_stock(settings))
     return PostPlan(text=text, entities=entities, items=items,
                     missing=missing, hidden=hidden,
                     logo_counts=logo_source_counts(items, brands, auto_logos),

@@ -64,6 +64,7 @@ def parse_catalog(data):
             "desc": strip_urls(raw.get("desc") or ""),
             "usd": price,
             "stock": max(stock, 0),
+            "brand": str(raw.get("brand") or "").strip(),
             "brand_emoji_id": brand_emoji_id,
         })
     if not products:

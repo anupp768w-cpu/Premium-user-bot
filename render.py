@@ -25,6 +25,7 @@ units, as Telegram requires.
 import json
 import re
 
+from logos import show_stock as stock_visible
 from autoemoji import brand_icon_for
 from catalog import LOW_STOCK_AT, CatalogError, format_price, stock_label, strip_urls
 
@@ -88,7 +89,9 @@ def normalise_headlines(raw):
 def headline_pool(settings):
     """Custom pool set hai to wahi, warna default sale headlines."""
     custom = normalise_headlines((settings or {}).get("headlines"))
-    return custom or list(DEFAULT_HEADLINES)
+    if custom or stock_visible(settings):
+        return custom or list(DEFAULT_HEADLINES)
+    return [line for line in DEFAULT_HEADLINES if "𝗦𝗧𝗢𝗖𝗞" not in line]
 
 
 def pick_headline(settings):
@@ -275,7 +278,8 @@ def _render_footer(builder, parts, slots):
 
 
 def render_list(items, footer=None, emoji_slots=None, brand_emojis=None,
-                store_name="Cuppons Store", auto_logos=True, headline=None):
+                store_name="Cuppons Store", auto_logos=True, headline=None,
+                show_stock=True):
     """One premium list post -> (plain_text, entity_dicts)."""
     if not items:
         raise CatalogError("no selected products to post")
@@ -325,7 +329,7 @@ def render_list(items, footer=None, emoji_slots=None, brand_emojis=None,
                 # Fallback wahi auto brand icon hai, taaki Premium na
                 # ho tab bhi line par sahi brand icon dikhe.
                 b.emoji({"id": str(item["brand_emoji_id"]),
-                         "fallback": auto_icon}, auto_icon)
+                         "fallback": item.get("brand_fallback") or auto_icon}, auto_icon)
             elif auto_logos:
                 b.add(auto_icon)
             else:
@@ -338,6 +342,8 @@ def render_list(items, footer=None, emoji_slots=None, brand_emojis=None,
             b.slot(slots, "price")
             b.add(" ")
             b.add(f"{format_price(item['usd'])} USDT", bold=True)
+            if not show_stock and not sold_out:
+                continue
             b.add(" · ")
             if sold_out:
                 b.slot(slots, "sold_out")
@@ -354,6 +360,6 @@ def render_list(items, footer=None, emoji_slots=None, brand_emojis=None,
         b.add("\n")
         _render_footer(b, footer, slots)
     b.add("\n")
-    b.add("Prices update live · stock limited — order before it sells out!",
-          italic=True)
+    b.add("Prices update live · stock limited — order before it sells out!"
+          if show_stock else "Prices update live", italic=True)
     return b.build()

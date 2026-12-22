@@ -226,7 +226,7 @@ def logo_source(item, brand_emojis=None, auto_logos=True):
     if (brand_emojis or {}).get(item.get("key")):
         return "manual"
     if auto_logos and item.get("brand_emoji_id"):
-        return "store"
+        return "pack" if item.get("pack_logo") else "store"
     if auto_logos:
         return brand_icon_for(item)[1]
     return "default"
@@ -241,10 +241,10 @@ def logo_source_counts(items, brand_emojis=None, auto_logos=True):
 
 
 def logo_counts_text(counts):
-    labels = {"manual": "manual", "store": "store logo",
+    labels = {"pack": "pack logo", "manual": "manual", "store": "store logo",
               "brand": "auto icon", "category": "category icon",
               "default": "default"}
     parts = [f"{labels[k]} {counts[k]}" for k in
-             ("manual", "store", "brand", "category", "default")
+             ("manual", "store", "pack", "brand", "category", "default")
              if counts.get(k)]
     return " · ".join(parts) if parts else "-"

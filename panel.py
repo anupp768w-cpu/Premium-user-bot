@@ -15,6 +15,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 
 from catalog import format_price, normalise_selection, stock_label, toggle_always, toggle_selection
+from logos import BRANDS, display_slots, show_stock
 from core import MIN_INTERVAL, cleared_safety, safety_status
 from render import (
     EMOJI_SLOTS, FOOTER_MODES, headline_pool, normalise_brand_emojis,
@@ -95,6 +96,8 @@ def home_screen(settings, status_line="", now=None):
          ("🚀 Post now", "post_now")],
         [("👁 Preview", "preview"), ("🧪 Send Test", "send_test")],
         [("🛍 Products select", "products:0"), ("📌 Selected", "selected:0")],
+        [(f"📦 Show stock: {'ON' if show_stock(settings) else 'OFF'}", "toggle_stock"),
+         ("🏷 Product logos", "logo_setup")],
         [("⏱ Interval", "interval"), ("📊 Status", "status")],
         [("👥 Group", "group"), ("📝 Footer", "footer")],
         [("⭐ Premium emojis", "emojis"),
@@ -238,6 +241,20 @@ def selected_screen(settings, state, page=0, catalog_by_key=None):
         "OFF = stock 0 par hide, restock par automatic wapas.", buttons)
 
 
+def logo_setup_screen(settings):
+    count = len(display_slots(settings).get("_brand_pack") or {})
+    return Screen(
+        f"🏷 Product logos · {count} saved\n"
+        f"Confirm karne par bot {len(BRANDS)} supported brands ka public Telegram "
+        "custom emoji pack banayega ya existing pack reuse karega. "
+        "Pack aapke Telegram account ka hoga aur link se share ho sakta hai. "
+        "Sirf wahi logos use karein jinki permission hai.\n\n"
+        "Static logos Simple Icons se aayenge. Manual overrides pehle rahenge. "
+        "Baaki products par normal emoji dikhega. Group mein test post nahi jayega.",
+        [[("✅ Create / sync public pack", "create_logos")],
+         [("✍️ Set one product manually", "brand_list")], _back()])
+
+
 def emojis_screen(settings):
     slots = normalise_emoji_slots(settings.get("emoji_slots"))
     auto = normalise_emoji_slots(settings.get("auto_emoji_slots"))
@@ -249,17 +266,16 @@ def emojis_screen(settings):
     rows += [[(f"{'⭐' if slot in slots else '🤖' if slot in auto else '⬜'}"
                f" {slot} {fallback}", f"emoji_slot:{slot}")]
              for slot, fallback in EMOJI_SLOTS.items()]
-    rows += [[(f"🏷 Brand emoji per product ({len(brands)} manual set)",
+    rows += [[("🏷 Product logos", "logo_setup")],
+             [(f"🏷 Brand emoji per product ({len(brands)} manual set)",
                "brand_list")],
              _back()]
     return Screen(
-        "⭐ Premium emojis + product logos — sab automatic hai\n"
+        "⭐ Premium emojis + automatic product icons\n"
         f"Auto slots: {len(auto)}/{len(EMOJI_SLOTS)} packs se mile · "
         f"manual override: {len(slots)} (⭐ manual, 🤖 auto)\n"
-        "Product logo bhi automatic aata hai (store logo / brand icon); "
-        "manually kuch set karna zaroori nahi, chaaho to slot tap karke "
-        "apna premium emoji override kar sakte ho. Account par Telegram "
-        "Premium hona chahiye, warna saaf unicode emoji/icon dikhega.",
+        "Logo ID na ho toh normal emoji dikhega. Product logos se "
+        "logo pack set karo ya ek product ka custom emoji bhejo.",
         rows)
 
 
@@ -372,6 +388,15 @@ def apply_callback(data, settings, state):
         on = not settings.get("enabled")
         return Transition(patch={"enabled": on}, screen="home",
                           notice="Poster ON ▶️" if on else "Poster OFF ⏹")
+    if data == "toggle_stock":
+        slots = display_slots(settings)
+        slots["_show_stock"] = visible = not show_stock(settings)
+        return Transition(patch={"emoji_slots": slots}, screen="home",
+                          notice="Stock visible" if visible else "Stock hidden · Sold out visible")
+    if data == "logo_setup":
+        return Transition(screen="logo_setup")
+    if data == "create_logos":
+        return Transition(action="create_logos", screen="logo_setup")
     if data == "toggle_delete":
         value = not settings.get("delete_previous", True)
         return Transition(patch={"delete_previous": value}, screen="home",
@@ -447,7 +472,7 @@ def apply_callback(data, settings, state):
         return Transition(screen="emoji_slot", slot=data.split(":", 1)[1])
     if data.startswith("emoji_clear:"):
         slot = data.split(":", 1)[1]
-        slots = normalise_emoji_slots(settings.get("emoji_slots"))
+        slots = display_slots(settings)
         slots.pop(slot, None)
         return Transition(patch={"emoji_slots": slots}, screen="emojis",
                           notice=f"{slot} emoji clear")

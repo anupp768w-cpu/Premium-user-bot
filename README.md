@@ -116,9 +116,28 @@ post nahi hota — aur panel bot tumhe alert bhejta hai.
   group me sirf latest list. **Edit instead** ON karne par repost ki
   jagah wahi post edit hoga (group upar nahi aayega).
 
-## Premium emojis + product logos — sab automatic
+## Stock aur product logos
 
-**Tumhe manually kuch set nahi karna padta.**
+- **/panel → 📦 Show stock** default ON hai. OFF karne par preview aur
+  agli post mein price ke baad stock count aur low-stock warning hide
+  hote hain. Default footer aur rotating headlines mein bhi stock ka
+  zikr hat jaata hai. Apna custom text aur admin ki inventory list same
+  rehte hain. Zero-stock product ka purana rule chalta hai. Agar uske
+  liye Always Show ON hai toh uspar Sold out dikhega.
+- **/panel → 🏷 Product logos → Create / sync public pack** sirf tab
+  confirm karo jab in logos ko use karne ki permission ho. Telegram
+  admin account ke naam se ek shareable custom emoji pack banega.
+  Ismein Simple Icons ke 28 supported brands ke available static logos
+  honge. Existing pack ho toh bot uske emoji IDs dubara padhega.
+  Product names, inventory aur prices pack mein nahi jaate.
+- Bina pack banaye bhi **Set one product manually** se selected
+  product par Telegram custom emoji lag sakta hai. Ye setting store
+  aur pack ke logos se pehle apply hoti hai.
+- **Saved Messages** mein posting account se `/preview` bhej kar
+  check karo. Control bot ka preview Telegram permissions ki wajah se
+  alag dikh sakta hai. Group mein preview nahi jayega.
+- Dono settings Supabase ke existing `emoji_slots` JSONB mein
+  `_show_stock` aur `_brand_pack` keys mein rehti hain. SQL change nahi hai.
 
 - **Premium slot emojis automatic**: startup par (aur pehli zaroorat par)
   userbot known custom-emoji packs (`FinanceEmoji`, `NewsEmoji`,
@@ -130,7 +149,7 @@ post nahi hota — aur panel bot tumhe alert bhejta hai.
 - **Product logo automatic**: har line par product ka icon khud aata hai —
   pehle store catalog ka animated logo (`brand_emoji_id`, dekho
   `STORE-PATCH.md` — optional store patch ke baad asli animated logos
-  aayenge), warna brand naam se automatic icon (ChatGPT 🤖, Spotify 🎵,
+  aayenge), phir synced pack ka logo, phir brand naam se automatic icon (ChatGPT 🤖, Spotify 🎵,
   Netflix 🍿, CapCut ✂️, Canva 🎨, VPN 🔒 …), warna category icon.
   Panel me **🏷 Auto Logos** toggle hai (default ON), aur Status me
   dikhta hai kitne logo kahan se aaye.

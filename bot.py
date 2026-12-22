@@ -36,6 +36,8 @@ from telethon.tl.types import (
 )
 
 import panel as panel_mod
+from logo_pack import PackError, sync_pack
+from logos import BRANDS, display_slots, with_logos
 from autoemoji import (
     AUTO_PACKS, logo_counts_text, logo_source_counts, match_auto_slots,
 )
@@ -98,6 +100,7 @@ info = {"last_fetch": "", "last_post": "", "catalog_at": 0.0,
 _auto_emoji_attempt = {"at": 0.0}
 _premium = {"value": False, "at": 0.0}
 _last_alert = {}
+_logo_lock = asyncio.Lock()
 
 
 # ---------- settings (Supabase) ----------
@@ -418,6 +421,8 @@ async def build_screen(name, settings, page=0, slot="", key=""):
         return panel_mod.selected_screen(settings, panel_state, page, by_key)
     if name == "headlines":
         return panel_mod.headlines_screen(settings)
+    if name == "logo_setup":
+        return panel_mod.logo_setup_screen(settings)
     if name == "emojis":
         return panel_mod.emojis_screen(settings)
     if name == "emoji_slot":
@@ -431,7 +436,7 @@ async def build_screen(name, settings, page=0, slot="", key=""):
             items, _m, _h = select_products(
                 await catalog_cached(), settings.get("selected"))
             info["logo_sources"] = logo_counts_text(logo_source_counts(
-                items, normalise_brand_emojis(settings.get("brand_emojis")),
+                with_logos(items, settings), normalise_brand_emojis(settings.get("brand_emojis")),
                 settings.get("auto_logos", True) is not False))
         except Exception:
             pass  # status catalog ke bina bhi khulna chahiye
@@ -478,8 +483,10 @@ async def send_preview(chat_id, test=False):
     # Preview/Send Test safety pause me bhi chalte hain (group me kuch
     # nahi jata), lekin pause ki haalat saaf bata do. Preview me agla
     # rotating headline hi dikhta hai.
-    intro = ("🧪 Send Test — group me bilkul aisa jayega (bina buttons, bina URL):"
-             if test else "👁 Preview — group me bilkul aisa jayega:")
+    intro = "🧪 Send Test" if test else "👁 Preview"
+    intro += f" · {logo_counts_text(plan.logo_counts)}"
+    if any(e["type"] == "custom_emoji" for e in plan.entities):
+        intro += "\nPremium emoji verify karne ke liye Saved Messages mein /preview bhejo."
     if plan.headline:
         intro += f"\n🔥 Agla headline: {plan.headline}"
     safety = safety_line(settings)
@@ -488,6 +495,30 @@ async def send_preview(chat_id, test=False):
                   "Resume ke baad hi jayega.")
     await control_bot.send_message(chat_id, intro)
     await send_plan(control_bot, chat_id, plan)
+
+
+async def setup_logos(chat_id):
+    if _logo_lock.locked():
+        await control_bot.send_message(chat_id, "Logo sync chal raha hai.")
+        return
+    async with _logo_lock:
+        await control_bot.send_message(chat_id, "🏷 Telegram logo pack check kar raha hoon…")
+        try:
+            me = await control_bot.get_me()
+            entries, name = await sync_pack(http, CONTROL_BOT_TOKEN, ADMIN_ID, me.username)
+            # Read again after the network operations so a stock toggle isn't lost.
+            slots = display_slots(await load_settings())
+            slots["_brand_pack"] = entries
+            await save_settings({"emoji_slots": slots, "auto_logos": True})
+            message = (f"✅ {len(entries)}/{len(BRANDS)} logos saved. Auto Logos ON.\n"
+                       f"https://t.me/addemoji/{name}\n"
+                       "Saved Messages mein /preview bhejo. Missing logo manually set kar sakte ho.")
+        except PackError as exc:
+            message = str(exc)
+        except Exception as exc:
+            log.warning("Logo sync failed (%s)", type(exc).__name__)
+            message = "Logo sync complete nahi hua. Thodi der baad dobara sync karo."
+        await control_bot.send_message(chat_id, message, link_preview=False)
 
 
 async def on_panel_callback(event):
@@ -521,6 +552,8 @@ async def on_panel_callback(event):
         await control_bot.send_message(event.chat_id, note)
     elif transition.action in ("preview", "send_test"):
         await send_preview(event.chat_id, test=transition.action == "send_test")
+    elif transition.action == "create_logos":
+        await setup_logos(event.chat_id)
     elif transition.action == "auto_emojis":
         slots = await fetch_auto_emoji_slots(force=True)
         await control_bot.send_message(
@@ -562,7 +595,7 @@ async def on_panel_message(event):
             return
         if prompt.startswith("emoji:"):
             slot = prompt[6:]
-            slots = normalise_emoji_slots(settings.get("emoji_slots"))
+            slots = display_slots(settings)
             slots[slot] = entry
             await save_settings({"emoji_slots": slots})
             panel_state.prompt = ""
@@ -634,7 +667,7 @@ async def on_saved_command(event):
                                   f"Slots: {', '.join(EMOJI_SLOTS)}")
                 return
             settings = await load_settings()
-            slots = normalise_emoji_slots(settings.get("emoji_slots"))
+            slots = display_slots(settings)
             slots[slot] = entry
             await save_settings({"emoji_slots": slots})
             await event.reply(f"⭐ {slot} premium emoji set ✅")
@@ -699,7 +732,8 @@ async def run_bot():
         raise SystemExit("SESSION_STRING authorized nahi hai. "
                          "generate_session.py se naya banao.")
     me = await user_client.get_me()
-    log.info("user client ready (premium=%s)", getattr(me, "premium", False))
+    _premium.update(value=bool(getattr(me, "premium", False)), at=time.monotonic())
+    log.info("user client ready (premium=%s)", _premium["value"])
     user_client.add_event_handler(
         on_saved_command, events.NewMessage(chats="me", outgoing=True))
 
