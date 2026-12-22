@@ -10,11 +10,18 @@ product keys through short hashes kept in PanelState.key_map.
 
 import hashlib
 import re
+import time
 from dataclasses import dataclass, field
+from datetime import datetime, timedelta, timezone
 
 from catalog import format_price, normalise_selection, stock_label, toggle_always, toggle_selection
-from core import MIN_INTERVAL
-from render import EMOJI_SLOTS, FOOTER_MODES, normalise_brand_emojis, normalise_emoji_slots
+from core import MIN_INTERVAL, cleared_safety, safety_status
+from render import (
+    EMOJI_SLOTS, FOOTER_MODES, headline_pool, normalise_brand_emojis,
+    normalise_emoji_slots, normalise_headlines, pick_headline,
+)
+
+IST = timezone(timedelta(hours=5, minutes=30))
 
 PAGE_SIZE = 8
 INTERVAL_PRESETS = (30, 60, 120, 300)
@@ -53,9 +60,25 @@ def _back():
     return [("⬅️ Back", "home")]
 
 
-def home_screen(settings, status_line=""):
+def safety_line(settings, now=None):
+    """Safety pause ki ek line, ya '' jab pause nahi hai."""
+    paused, reason, paused_until, manual = safety_status(settings, now)
+    if not paused:
+        return ""
+    if manual:
+        return f"🛑 Safety pause: {reason} — Resume dabane tak post band hai"
+    now = time.time() if now is None else now
+    remaining = max(int(paused_until - now), 0)
+    until = datetime.fromtimestamp(paused_until, IST).strftime("%H:%M:%S")
+    return (f"🛑 Safety pause: {reason} — {until} IST tak "
+            f"(~{remaining} sec), phir automatic resume")
+
+
+def home_screen(settings, status_line="", now=None):
     enabled = bool(settings.get("enabled"))
     selected = normalise_selection(settings.get("selected"))
+    safety = safety_line(settings, now)
+    headlines_on = settings.get("headlines_enabled", True) is not False
     text = (
         "🎛️ Cuppons Store — Userbot Control\n"
         f"Status: {'▶️ ON' if enabled else '⏹ OFF'} · "
@@ -64,6 +87,7 @@ def home_screen(settings, status_line=""):
         f"Selected: {len(selected)} products · "
         f"Footer: {settings.get('footer_mode') or 'bot'} "
         f"(@{settings.get('bot_username') or 'TheCupponsStoreBot'})"
+        + (f"\n{safety}" if safety else "")
         + (f"\n{status_line}" if status_line else "")
     )
     buttons = [
@@ -73,13 +97,44 @@ def home_screen(settings, status_line=""):
         [("🛍 Products select", "products:0"), ("📌 Selected", "selected:0")],
         [("⏱ Interval", "interval"), ("📊 Status", "status")],
         [("👥 Group", "group"), ("📝 Footer", "footer")],
-        [("⭐ Premium emojis", "emojis"), ("🔄 Refresh", "home")],
+        [("⭐ Premium emojis", "emojis"),
+         (f"🔥 Headlines: {'ON' if headlines_on else 'OFF'}", "headlines")],
         [(f"🗑 Delete previous: {'ON' if settings.get('delete_previous', True) else 'OFF'}",
           "toggle_delete"),
          (f"✏️ Edit instead: {'ON' if settings.get('edit_instead') else 'OFF'}",
           "toggle_edit")],
     ]
+    if safety:
+        buttons.insert(0, [("▶️ Resume posting (safety pause hatao)",
+                            "resume_safety")])
     return Screen(text, buttons)
+
+
+def headlines_screen(settings):
+    on = settings.get("headlines_enabled", True) is not False
+    custom = normalise_headlines(settings.get("headlines"))
+    pool = headline_pool(settings)
+    next_headline = pick_headline(settings) or "(headlines OFF hain)"
+    text = (
+        "🔥 Rotating sale headlines\n"
+        f"Status: {'ON' if on else 'OFF'} · pool: {len(pool)} headlines "
+        f"({'tumhari custom' if custom else 'default sale wali'})\n"
+        f"Agla headline: {next_headline}\n"
+        "Har post par headline badlega, same headline lagataar do baar "
+        "nahi aayega. Dono taraf premium (animated) emoji lagega; text "
+        "khud Telegram par animate nahi ho sakta."
+    )
+    if custom:
+        text += "\n\nTumhari headlines:\n" + "\n".join(
+            f"{i + 1}. {h}" for i, h in enumerate(custom))
+    rows = [
+        [(f"🔥 Headlines: {'ON' if on else 'OFF'} (tap = toggle)",
+          "toggle_headlines")],
+        [("✍️ Custom headlines set karo", "prompt:headlines")],
+        [("🔄 Default headlines par reset", "headlines_reset")],
+        _back(),
+    ]
+    return Screen(text, rows)
 
 
 def interval_screen(settings):
@@ -255,13 +310,20 @@ def brand_screen(settings, state, key):
          [("⬅️ Brand list", "brand_list")]])
 
 
-def status_screen(settings, info):
+def status_screen(settings, info, now=None):
     selected = normalise_selection(settings.get("selected"))
     last_posted = settings.get("last_posted") or {}
+    safety = safety_line(settings, now)
+    errors = (settings.get("safety") or {}).get("consecutive_errors", 0)
     text = (
         "📊 Status\n"
         f"Poster: {'ON' if settings.get('enabled') else 'OFF'} · "
         f"har {settings.get('interval_seconds', 30)} sec\n"
+        + (f"{safety}\n" if safety else "Safety: ✅ koi pause nahi\n")
+        + f"Lagataar send errors: {errors}\n"
+        f"Headlines: "
+        f"{'ON' if settings.get('headlines_enabled', True) is not False else 'OFF'}"
+        f" · agla: {pick_headline(settings) or '-'}\n"
         f"Group: {settings.get('group_target') or '(set nahi)'}\n"
         f"Selected: {len(selected)} products\n"
         f"Footer: {settings.get('footer_mode') or 'bot'} "
@@ -277,7 +339,12 @@ def status_screen(settings, info):
         f"Last post: {info.get('last_post') or 'abhi tak nahi'}\n"
         f"Last catalog fetch: {info.get('last_fetch') or 'kabhi nahi'}"
     )
-    return Screen(text, [[("🔄 Refresh", "status")], _back()])
+    rows = [[("🔄 Refresh", "status")]]
+    if safety:
+        rows.insert(0, [("▶️ Resume posting (safety pause hatao)",
+                         "resume_safety")])
+    rows.append(_back())
+    return Screen(text, rows)
 
 
 # ---------- transitions: callback / prompt -> settings patch ----------
@@ -398,6 +465,20 @@ def apply_callback(data, settings, state):
                           notice="Brand emoji clear")
     if data == "status":
         return Transition(screen="status")
+    if data == "resume_safety":
+        return Transition(patch={"safety": cleared_safety()}, screen="home",
+                          notice="▶️ Safety pause hata diya, posting resume")
+    if data == "headlines":
+        return Transition(screen="headlines")
+    if data == "toggle_headlines":
+        value = settings.get("headlines_enabled", True) is False
+        return Transition(patch={"headlines_enabled": value},
+                          screen="headlines",
+                          notice=f"Headlines: {'ON' if value else 'OFF'}")
+    if data == "headlines_reset":
+        return Transition(patch={"headlines": [], "headline_index": 0},
+                          screen="headlines",
+                          notice="Default sale headlines wapas aa gayi")
     if data.startswith("prompt:"):
         return Transition(screen="", prompt=data[len("prompt:"):])
     return Transition(screen="home", notice="Samajh nahi aaya")
@@ -409,6 +490,10 @@ PROMPT_TEXTS = {
     "bot_username": "Bot ka username bhejo (jaise @TheCupponsStoreBot).",
     "own_username": "Apna username bhejo (jaise @tumhara_username).",
     "footer_text": "Custom footer text bhejo. URL mat likhna - group restrict karta hai.",
+    "headlines": ("Apni headlines bhejo, EK line me EK headline "
+                  "(Enter dabakar agli line). Ye default pool ko replace "
+                  "kar dengi. URL mat likhna. Example:\n"
+                  "🔥 BIG SALE IS LIVE\n💎 ALL PRODUCTS AT LOW PRICE"),
 }
 
 
@@ -456,4 +541,15 @@ def apply_prompt(prompt, text, settings, state):
             return Transition(screen="footer", notice="❌ Footer text khaali hai")
         return Transition(patch={"footer_text": text, "footer_mode": "custom"},
                           screen="footer", notice="Custom footer set ✅")
+    if prompt == "headlines":
+        pool = normalise_headlines(text)
+        if not pool:
+            return Transition(screen="headlines",
+                              notice="❌ Koi headline nahi mili, ek line me "
+                                     "ek headline bhejo")
+        return Transition(
+            patch={"headlines": pool, "headline_index": 0,
+                   "headlines_enabled": True},
+            screen="headlines",
+            notice=f"✅ {len(pool)} custom headlines set, rotation shuru")
     return Transition(screen="home", notice="Samajh nahi aaya")

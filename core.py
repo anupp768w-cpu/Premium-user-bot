@@ -10,12 +10,14 @@ and save_state(). That keeps the cycle rules unit-testable with mocks:
 """
 
 import random
+import time
 from dataclasses import dataclass, field
 
 from autoemoji import logo_source_counts, merge_slots
 from catalog import CatalogError, normalise_selection, select_products
 from render import (
-    footer_parts, normalise_brand_emojis, normalise_emoji_slots, render_list,
+    footer_parts, normalise_brand_emojis, normalise_emoji_slots,
+    normalise_headlines, pick_headline, render_list,
 )
 
 MIN_INTERVAL = 20          # floor, taaki Anup ka 30s cycle chal sake
@@ -38,6 +40,10 @@ DEFAULT_SETTINGS = {
     "delete_previous": True,
     "edit_instead": False,
     "last_posted": {},
+    "headlines": [],          # custom pool; khaali = default sale headlines
+    "headlines_enabled": True,
+    "headline_index": 0,      # har successful post par +1 (rotation)
+    "safety": {},             # auto-safety pause state (persisted)
 }
 
 
@@ -53,7 +59,137 @@ def merge_settings(raw):
         settings["interval_seconds"] = DEFAULT_INTERVAL
     if not isinstance(settings.get("last_posted"), dict):
         settings["last_posted"] = {}
+    settings["headlines"] = normalise_headlines(settings.get("headlines"))
+    settings["headlines_enabled"] = \
+        settings.get("headlines_enabled", True) is not False
+    try:
+        settings["headline_index"] = max(
+            int(settings.get("headline_index") or 0), 0)
+    except (TypeError, ValueError):
+        settings["headline_index"] = 0
+    settings["safety"] = normalise_safety(settings.get("safety"))
     return settings
+
+
+# ---------- auto safety (account safe rahe) ----------
+#
+# FloodWait / SlowMode: Telegram jitna bole utna + buffer pause, phir
+# automatic resume. Mute/ban/private group: manual pause - panel se
+# Resume dabane tak koi retry nahi (har 30 sec try karne se account aur
+# risk me padega). Baaki send errors: exponential backoff 30->60->120->
+# 240->300 sec, lagataar 5 fail par manual safety pause + alert.
+# State settings me persist hota hai, restart par bhi pause yaad rehta hai.
+
+MAX_CONSECUTIVE_ERRORS = 5
+BACKOFF_BASE = 30
+BACKOFF_MAX = 300
+
+_MUTE_ERRORS = ("ChatWriteForbiddenError", "UserBannedInChannelError",
+                "ChannelPrivateError")
+
+
+def normalise_safety(raw):
+    if not isinstance(raw, dict):
+        raw = {}
+    try:
+        paused_until = float(raw.get("paused_until") or 0)
+    except (TypeError, ValueError):
+        paused_until = 0.0
+    try:
+        errors = max(int(raw.get("consecutive_errors") or 0), 0)
+    except (TypeError, ValueError):
+        errors = 0
+    return {"paused_until": paused_until,
+            "reason": str(raw.get("reason") or ""),
+            "consecutive_errors": errors,
+            "manual": bool(raw.get("manual"))}
+
+
+def safety_status(settings, now=None):
+    """(paused, reason, paused_until, manual) - abhi post rukna chahiye?"""
+    safety = normalise_safety((settings or {}).get("safety"))
+    now = time.time() if now is None else now
+    if safety["manual"]:
+        return True, safety["reason"], safety["paused_until"], True
+    if safety["paused_until"] > now:
+        return True, safety["reason"], safety["paused_until"], False
+    return False, safety["reason"], safety["paused_until"], False
+
+
+def classify_send_error(exc):
+    """Telethon error -> (kind, seconds). Naam se pehchante hain taaki
+    core Telegram import ke bina mock-test ho sake.
+    kind: flood | slowmode | mute | generic"""
+    name = type(exc).__name__
+    seconds = getattr(exc, "seconds", None)
+    try:
+        seconds = int(seconds) if seconds is not None else None
+    except (TypeError, ValueError):
+        seconds = None
+    if name == "SlowModeWaitError":
+        return "slowmode", seconds or 60
+    if name == "FloodWaitError":
+        return "flood", seconds or 60
+    if name in _MUTE_ERRORS:
+        return "mute", None
+    return "generic", None
+
+
+def apply_send_error(safety, exc, now=None):
+    """Send fail -> (naya safety state, admin alert text ya None)."""
+    now = time.time() if now is None else now
+    safety = normalise_safety(safety)
+    kind, seconds = classify_send_error(exc)
+    if kind == "flood":
+        pause = seconds + 5
+        safety.update(paused_until=now + pause, manual=False,
+                      reason=f"FloodWait {seconds}s")
+        return safety, (
+            f"🛑 FloodWait: Telegram ne {seconds} sec rok diya hai. "
+            f"Account safe rakhne ke liye posting {pause} sec pause hai, "
+            "phir automatic resume hoga. Interval badhane par socho.")
+    if kind == "slowmode":
+        pause = seconds + 2
+        safety.update(paused_until=now + pause, manual=False,
+                      reason=f"SlowMode {seconds}s")
+        return safety, (
+            f"🛑 Group slowmode: {seconds} sec wait karna padega. "
+            f"Posting {pause} sec pause hai, phir automatic resume hoga.")
+    if kind == "mute":
+        safety.update(paused_until=0, manual=True,
+                      reason=f"Mute/ban ({type(exc).__name__})")
+        return safety, (
+            "🛑 Group me post nahi ho raha — mute/ban ya group private "
+            f"lagta hai ({type(exc).__name__}). Posting safety-pause par "
+            "hai, baar-baar try nahi hoga. Group check karke panel se "
+            "▶️ Resume dabao.")
+    errors = safety["consecutive_errors"] + 1
+    safety["consecutive_errors"] = errors
+    if errors >= MAX_CONSECUTIVE_ERRORS:
+        safety.update(paused_until=0, manual=True,
+                      reason=f"{errors} lagataar send errors")
+        return safety, (
+            f"🛑 Lagataar {errors} baar post fail hua "
+            f"(last: {type(exc).__name__}: {exc}). Account safe rakhne ke "
+            "liye posting safety-pause par hai. Problem check karke panel "
+            "se ▶️ Resume dabao.")
+    backoff = min(BACKOFF_BASE * (2 ** (errors - 1)), BACKOFF_MAX)
+    safety.update(paused_until=now + backoff, manual=False,
+                  reason=f"Send error {errors}/{MAX_CONSECUTIVE_ERRORS}, "
+                         f"backoff {backoff}s")
+    return safety, None  # har chhote error par alert spam nahi
+
+
+def record_send_success(safety):
+    """Successful post: error counter reset, timed pause clear."""
+    safety = normalise_safety(safety)
+    safety.update(paused_until=0, reason="", consecutive_errors=0)
+    return safety
+
+
+def cleared_safety():
+    return {"paused_until": 0, "reason": "", "consecutive_errors": 0,
+            "manual": False}
 
 
 def jitter(settings):
@@ -72,6 +208,7 @@ class PostPlan:
     missing: list = field(default_factory=list)
     hidden: list = field(default_factory=list)
     logo_counts: dict = field(default_factory=dict)
+    headline: str = ""
 
 
 class SkipCycle(Exception):
@@ -101,22 +238,52 @@ def build_plan(settings, products):
         normalise_emoji_slots(settings.get("auto_emoji_slots")))
     brands = normalise_brand_emojis(settings.get("brand_emojis"))
     auto_logos = settings.get("auto_logos", True) is not False
+    headline = pick_headline(settings)  # rotating BIG sale headline
     text, entities = render_list(
         items, footer=footer, emoji_slots=slots, brand_emojis=brands,
-        auto_logos=auto_logos)
+        auto_logos=auto_logos, headline=headline)
     return PostPlan(text=text, entities=entities, items=items,
                     missing=missing, hidden=hidden,
-                    logo_counts=logo_source_counts(items, brands, auto_logos))
+                    logo_counts=logo_source_counts(items, brands, auto_logos),
+                    headline=headline or "")
 
 
 async def run_cycle(settings, fetch_products, sender, alert, save_state,
-                    force=False):
+                    force=False, save_patch=None, now=None):
     """Ek list post. Return bheja gaya message_id ya None (skip/fail).
 
     sender protocol (async): send(plan)->id, edit(id, plan)->id,
     delete(id). alert(text) owner ko batata hai. save_state(last_posted)
-    persist karta hai.
+    persist karta hai. save_patch(dict) safety/headline_index jaise
+    settings persist karta hai (na mile to sirf memory me rehta hai).
+
+    Safety pause active ho to Post Now (force) bhi post nahi karega -
+    pehle panel se Resume dabana padega. Send Test/Preview isse alag
+    hain, woh hamesha chalte hain.
     """
+    now = time.time() if now is None else now
+
+    async def persist(patch):
+        settings.update(patch)
+        if save_patch is not None:
+            try:
+                await save_patch(patch)
+            except Exception as e:  # post ho gaya, save fail par crash nahi
+                print(f"settings patch save nahi hua {patch!r}: {e!r}")
+
+    paused, reason, paused_until, manual = safety_status(settings, now)
+    if paused:
+        if manual:
+            await alert(
+                f"🛑 Safety pause active hai ({reason}). Post nahi gaya. "
+                "Problem check karke panel se ▶️ Resume dabao, phir post hoga.")
+        else:
+            remaining = max(int(paused_until - now), 0)
+            await alert(
+                f"🛑 Safety pause active hai ({reason}), abhi ~{remaining} "
+                "sec bache hain. Post nahi gaya; pause khatam hote hi "
+                "automatic resume hoga, ya panel se ▶️ Resume dabao.")
+        return None
     if not settings.get("group_target"):
         await alert("Koi group set nahi hai. Panel me Group se set karo.")
         return None
@@ -138,22 +305,40 @@ async def run_cycle(settings, fetch_products, sender, alert, save_state,
     prev_id = (last_posted.get("message_id")
                if last_posted.get("group") == settings["group_target"] else None)
     message_id = None
-    if settings.get("edit_instead") and prev_id:
-        try:
-            message_id = await sender.edit(int(prev_id), plan)
-        except Exception as e:  # edit fail -> naya post, purana delete hoga
-            print(f"edit failed, naya post bhej raha hu: {e!r}")
-            message_id = None
-    if message_id is None:
-        message_id = await sender.send(plan)
-        if settings.get("delete_previous", True) and prev_id \
-                and int(prev_id) != int(message_id):
+    try:
+        if settings.get("edit_instead") and prev_id:
             try:
-                await sender.delete(int(prev_id))
+                message_id = await sender.edit(int(prev_id), plan)
             except Exception as e:
-                print(f"purana post delete nahi hua: {e!r}")
+                if classify_send_error(e)[0] != "generic":
+                    raise  # flood/mute par dobara send try karna risky hai
+                print(f"edit failed, naya post bhej raha hu: {e!r}")
+                message_id = None
+        if message_id is None:
+            message_id = await sender.send(plan)
+    except Exception as e:
+        # Auto safety: pause/backoff persist karo, admin ko batao,
+        # is cycle me aur try nahi hoga.
+        safety, note = apply_send_error(settings.get("safety"), e, now)
+        await persist({"safety": safety})
+        if note:
+            await alert(note)
+        else:
+            print(f"send fail, backoff pause: {e!r}")
+        return None
+    if settings.get("delete_previous", True) and prev_id \
+            and int(prev_id) != int(message_id):
+        try:
+            await sender.delete(int(prev_id))
+        except Exception as e:
+            print(f"purana post delete nahi hua: {e!r}")
     last_posted = {"group": settings["group_target"],
                    "message_id": message_id,
                    "keys": [p["key"] for p in plan.items]}
     await save_state(last_posted)
+    # Success: error counter reset + agla headline (rotation persist).
+    patch = {"safety": record_send_success(settings.get("safety"))}
+    if plan.headline:
+        patch["headline_index"] = int(settings.get("headline_index") or 0) + 1
+    await persist(patch)
     return message_id

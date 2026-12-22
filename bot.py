@@ -24,7 +24,10 @@ from datetime import datetime, timedelta, timezone
 
 import httpx
 from telethon import Button, TelegramClient, events
-from telethon.errors import FloodWaitError
+from telethon.errors import (
+    ChannelPrivateError, ChatWriteForbiddenError, FloodWaitError,
+    SlowModeWaitError, UserBannedInChannelError,
+)
 from telethon.sessions import StringSession
 from telethon.tl.functions.messages import GetStickerSetRequest
 from telethon.tl.types import (
@@ -37,12 +40,23 @@ from autoemoji import (
     AUTO_PACKS, logo_counts_text, logo_source_counts, match_auto_slots,
 )
 from catalog import CatalogError, parse_catalog, select_products
-from core import build_plan, jitter, merge_settings, run_cycle
-from panel import PanelState, apply_callback, apply_prompt, is_admin, prompt_text
+from core import (
+    build_plan, cleared_safety, jitter, merge_settings, run_cycle,
+    safety_status,
+)
+from panel import (
+    PanelState, apply_callback, apply_prompt, is_admin, prompt_text,
+    safety_line,
+)
 from render import (
     EMOJI_SLOTS, extract_custom_emoji, normalise_brand_emojis,
     normalise_emoji_slots,
 )
+
+# Auto-safety errors: in par custom-emoji fallback retry bhi nahi hoga,
+# core safety pause lagayega (account safe rahe).
+SAFETY_ERRORS = (FloodWaitError, SlowModeWaitError, ChatWriteForbiddenError,
+                 UserBannedInChannelError, ChannelPrivateError)
 
 log = logging.getLogger("cuppons-userbot")
 IST = timezone(timedelta(hours=5, minutes=30))
@@ -88,17 +102,51 @@ _last_alert = {}
 
 # ---------- settings (Supabase) ----------
 
+# Naye columns (headlines/safety). Agar Anup ne schema.sql dobara run
+# nahi kiya to ye columns DB me nahi honge - tab patch fail hone par
+# bina naye columns ke retry hota hai aur values memory me rehti hain,
+# taaki deploy crash na ho aur safety pause bhi yaad rahe. Schema
+# dobara run karte hi sab DB me persist hone lagega.
+NEW_COLUMNS = ("headlines", "headlines_enabled", "headline_index", "safety")
+_local_overrides = {}
+_schema_missing = {"value": False, "alerted": False}
+
+
 async def load_settings():
     r = await http.get(SETTINGS_URL + "&select=*", headers=SB_HEADERS)
     r.raise_for_status()
     rows = r.json()
-    return merge_settings(rows[0] if rows else {})
+    settings = merge_settings(rows[0] if rows else {})
+    if _schema_missing["value"]:
+        settings.update(_local_overrides)
+        settings = merge_settings(settings)
+    return settings
 
 
 async def save_settings(patch):
     if not patch:
         return
+    for key in NEW_COLUMNS:
+        if key in patch:
+            _local_overrides[key] = patch[key]
     r = await http.patch(SETTINGS_URL, headers=SB_HEADERS, json=patch)
+    if r.status_code < 400:
+        return
+    if any(key in patch for key in NEW_COLUMNS):
+        _schema_missing["value"] = True
+        rest = {k: v for k, v in patch.items() if k not in NEW_COLUMNS}
+        log.warning("naye columns DB me nahi mile - schema.sql dobara run "
+                    "karo; tab tak headlines/safety memory me rahenge")
+        if rest:
+            r = await http.patch(SETTINGS_URL, headers=SB_HEADERS, json=rest)
+            r.raise_for_status()
+        if not _schema_missing["alerted"]:
+            _schema_missing["alerted"] = True
+            await alert("⚠️ Supabase me naye columns nahi mile. SQL Editor "
+                        "me schema.sql dobara run karo (data safe rahega) - "
+                        "tab tak headlines/safety sirf memory me rahenge, "
+                        "restart par reset ho sakte hain.")
+        return
     r.raise_for_status()
 
 
@@ -231,8 +279,8 @@ async def send_plan(client, target, plan):
         return await client.send_message(
             target, plan.text, parse_mode=None,
             formatting_entities=entities, link_preview=False)
-    except FloodWaitError:
-        raise
+    except SAFETY_ERRORS:
+        raise  # flood/mute par retry nahi - core safety pause lagayega
     except Exception:
         if not any(e["type"] == "custom_emoji" for e in plan.entities):
             raise
@@ -300,7 +348,7 @@ async def do_cycle(force=False):
     message_id = await run_cycle(
         settings, fetch_products, GroupSender(settings), alert,
         save_state=lambda last: save_settings({"last_posted": last}),
-        force=force)
+        force=force, save_patch=save_settings)
     if message_id:
         info["last_post"] = f"{datetime.now(IST):%d %b %H:%M:%S} IST"
     return message_id
@@ -310,16 +358,33 @@ async def poster_loop():
     while True:
         try:
             settings = await load_settings()
-            if settings.get("enabled"):
-                await do_cycle()
-                await asyncio.sleep(settings["interval_seconds"] + jitter(settings))
-            else:
+            if not settings.get("enabled"):
                 await asyncio.sleep(5)
+                continue
+            paused, _reason, paused_until, manual = safety_status(settings)
+            if paused:
+                # Safety pause: try hi nahi karna. Timed pause khatam
+                # hone par automatic resume, manual par Resume button.
+                wait = 30 if manual else min(
+                    max(paused_until - time.time(), 5), 60)
+                await asyncio.sleep(wait)
+                continue
+            await do_cycle()
+            settings = await load_settings()
+            paused, _r, paused_until, manual = safety_status(settings)
+            if paused and not manual:
+                await asyncio.sleep(min(
+                    max(paused_until - time.time(), 5),
+                    settings["interval_seconds"] + jitter(settings) + 300))
+            else:
+                await asyncio.sleep(
+                    settings["interval_seconds"] + jitter(settings))
         except FloodWaitError as e:
+            # Posting ke bahar ka flood (jaise entity fetch) - safety
+            # state core pehle hi persist kar chuka hota hai jab send
+            # fail hota hai; yahan sirf rukna hai.
             log.warning("FloodWait %ss", e.seconds)
-            await alert(f"FloodWait: Telegram ne {e.seconds} sec rok diya. "
-                        "Interval badha kar dekho.")
-            await asyncio.sleep(e.seconds + 1)
+            await asyncio.sleep(e.seconds + 5)
         except Exception as e:
             log.exception("poster loop error")
             await alert(f"Poster error: {type(e).__name__}: {e}")
@@ -351,6 +416,8 @@ async def build_screen(name, settings, page=0, slot="", key=""):
         except CatalogError:
             by_key = {}
         return panel_mod.selected_screen(settings, panel_state, page, by_key)
+    if name == "headlines":
+        return panel_mod.headlines_screen(settings)
     if name == "emojis":
         return panel_mod.emojis_screen(settings)
     if name == "emoji_slot":
@@ -408,9 +475,18 @@ async def send_preview(chat_id, test=False):
     except Exception as e:
         await control_bot.send_message(chat_id, f"❌ Preview nahi bana: {e}")
         return
-    await control_bot.send_message(
-        chat_id, "🧪 Send Test — group me bilkul aisa jayega (bina buttons, bina URL):"
-        if test else "👁 Preview — group me bilkul aisa jayega:")
+    # Preview/Send Test safety pause me bhi chalte hain (group me kuch
+    # nahi jata), lekin pause ki haalat saaf bata do. Preview me agla
+    # rotating headline hi dikhta hai.
+    intro = ("🧪 Send Test — group me bilkul aisa jayega (bina buttons, bina URL):"
+             if test else "👁 Preview — group me bilkul aisa jayega:")
+    if plan.headline:
+        intro += f"\n🔥 Agla headline: {plan.headline}"
+    safety = safety_line(settings)
+    if safety:
+        intro += (f"\n{safety}\nPreview/Test chalega, lekin group post "
+                  "Resume ke baad hi jayega.")
+    await control_bot.send_message(chat_id, intro)
     await send_plan(control_bot, chat_id, plan)
 
 
@@ -430,12 +506,18 @@ async def on_panel_callback(event):
         await control_bot.send_message(event.chat_id, prompt_text(transition.prompt))
         return
     if transition.action == "post_now":
-        try:
-            message_id = await do_cycle(force=True)
-            note = ("✅ List post gaya." if message_id
-                    else "❌ Post nahi gaya — alert/preview dekho.")
-        except FloodWaitError as e:
-            note = f"⏳ FloodWait {e.seconds}s — Telegram ne rok diya."
+        safety = safety_line(settings)
+        if safety:
+            # Post Now safety pause ko override nahi karta.
+            note = (f"{safety}\nPost Now bhi abhi nahi chalega — pehle "
+                    "▶️ Resume dabao.")
+        else:
+            try:
+                message_id = await do_cycle(force=True)
+                note = ("✅ List post gaya." if message_id
+                        else "❌ Post nahi gaya — alert/preview dekho.")
+            except FloodWaitError as e:
+                note = f"⏳ FloodWait {e.seconds}s — Telegram ne rok diya."
         await control_bot.send_message(event.chat_id, note)
     elif transition.action in ("preview", "send_test"):
         await send_preview(event.chat_id, test=transition.action == "send_test")
@@ -522,10 +604,18 @@ async def on_saved_command(event):
         elif cmd == "/off":
             await save_settings({"enabled": False})
             await event.reply("Poster OFF ⏹")
+        elif cmd == "/resume":
+            await save_settings({"safety": cleared_safety()})
+            await event.reply("▶️ Safety pause hata diya, posting resume.")
         elif cmd == "/postnow":
-            message_id = await do_cycle(force=True)
-            await event.reply("✅ List post gaya." if message_id
-                              else "❌ Post nahi gaya — alert dekho.")
+            safety = safety_line(await load_settings())
+            if safety:
+                await event.reply(f"{safety}\nPost Now abhi nahi chalega — "
+                                  "pehle /resume ya panel se Resume dabao.")
+            else:
+                message_id = await do_cycle(force=True)
+                await event.reply("✅ List post gaya." if message_id
+                                  else "❌ Post nahi gaya — alert dekho.")
         elif cmd in ("/preview", "/test", "/catalog"):
             settings = await load_settings()
             plan = build_plan(settings, await fetch_products())
@@ -570,7 +660,7 @@ async def on_saved_command(event):
             await event.reply(
                 "Asli control inline-button panel me hai (control bot ko "
                 "/panel bhejo).\nSaved Messages backup: /on /off /postnow "
-                "/preview /test /status\n"
+                "/preview /test /status /resume (safety pause hatao)\n"
                 "/setemoji <slot> <premium emoji>\n"
                 "/setbrandemoji <key> <premium emoji>")
     except FloodWaitError as e:

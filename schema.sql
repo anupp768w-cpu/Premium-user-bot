@@ -26,15 +26,27 @@ create table if not exists userbot_settings (
   footer_text text not null default '',
   delete_previous boolean not null default true,
   edit_instead boolean not null default false,
-  last_posted jsonb not null default '{}'::jsonb
+  last_posted jsonb not null default '{}'::jsonb,
+  -- rotating sale headlines: custom pool (khaali = default), on/off, index
+  headlines jsonb not null default '[]'::jsonb,
+  headlines_enabled boolean not null default true,
+  headline_index int not null default 0,
+  -- auto-safety pause state: {"paused_until": epoch, "reason": "...",
+  -- "consecutive_errors": n, "manual": bool}
+  safety jsonb not null default '{}'::jsonb
 );
 
 insert into userbot_settings (id) values (1) on conflict (id) do nothing;
 
--- Pehle se deploy hai to naye auto columns idempotent tareeke se add karo
+-- Pehle se deploy hai to naye columns idempotent tareeke se add karo
+-- (schema.sql dobara run karne se sirf naye columns judenge, data safe hai)
 alter table userbot_settings
   add column if not exists auto_emoji_slots jsonb not null default '{}'::jsonb,
-  add column if not exists auto_logos boolean not null default true;
+  add column if not exists auto_logos boolean not null default true,
+  add column if not exists headlines jsonb not null default '[]'::jsonb,
+  add column if not exists headlines_enabled boolean not null default true,
+  add column if not exists headline_index int not null default 0,
+  add column if not exists safety jsonb not null default '{}'::jsonb;
 
 -- Sirf service_role key se access (RLS on, koi public policy nahi)
 alter table userbot_settings enable row level security;

@@ -43,6 +43,71 @@ EMOJI_SLOTS = {
     "footer": "🛒",
 }
 
+# Rotating BIG sale headlines (unicode bold sans = bade mote akshar).
+# Har post par headline badalta hai taaki same message baar-baar na lage.
+# Koi deposit-bonus headline nahi, koi URL nahi, koi fake discount % nahi.
+# Headline ke dono taraf premium header emoji (animated) lagta hai;
+# text khud Telegram par animate nahi ho sakta, animated hissa premium
+# emoji hi hai.
+DEFAULT_HEADLINES = [
+    "𝗖𝗨𝗣𝗣𝗢𝗡𝗦 𝗦𝗧𝗢𝗥𝗘",
+    "𝗦𝗔𝗟𝗘 · 𝗦𝗔𝗟𝗘 · 𝗦𝗔𝗟𝗘",
+    "💎 𝗔𝗟𝗟 𝗣𝗥𝗢𝗗𝗨𝗖𝗧𝗦 𝗔𝗧 𝗟𝗢𝗪 𝗣𝗥𝗜𝗖𝗘",
+    "⚡ 𝗣𝗥𝗘𝗠𝗜𝗨𝗠 𝗔𝗣𝗣𝗦 — 𝗟𝗢𝗪𝗘𝗦𝗧 𝗣𝗥𝗜𝗖𝗘𝗦",
+    "🛍️ 𝗟𝗜𝗩𝗘 𝗦𝗧𝗢𝗖𝗞 · 𝗟𝗜𝗩𝗘 𝗣𝗥𝗜𝗖𝗘𝗦",
+    "🎉 𝗕𝗜𝗚 𝗦𝗔𝗟𝗘 𝗜𝗦 𝗟𝗜𝗩𝗘",
+    "🚀 𝗜𝗡𝗦𝗧𝗔𝗡𝗧 𝗗𝗘𝗟𝗜𝗩𝗘𝗥𝗬 · 𝟮𝟰/𝟳",
+    "🏷️ 𝗣𝗥𝗘𝗠𝗜𝗨𝗠 𝗦𝗨𝗕𝗦𝗖𝗥𝗜𝗣𝗧𝗜𝗢𝗡𝗦 𝗦𝗔𝗟𝗘",
+    "⭐ 𝗣𝗥𝗘𝗠𝗜𝗨𝗠 𝗔𝗣𝗣𝗦 𝗔𝗧 𝗦𝗔𝗟𝗘 𝗣𝗥𝗜𝗖𝗘𝗦",
+    "💥 𝗦𝗧𝗢𝗖𝗞 𝗟𝗜𝗠𝗜𝗧𝗘𝗗 — 𝗢𝗥𝗗𝗘𝗥 𝗙𝗔𝗦𝗧",
+]
+
+
+def normalise_headlines(raw):
+    """Custom headline pool: list ya newline text -> saaf list.
+
+    URL/HTML hata diye jate hain (group URL restrict karta hai), har
+    headline max 80 chars, pool max 20, duplicate ek hi baar.
+    """
+    if isinstance(raw, str):
+        lines = raw.splitlines()
+    elif isinstance(raw, (list, tuple)):
+        lines = [str(x) for x in raw]
+    else:
+        lines = []
+    out = []
+    for line in lines:
+        text = strip_urls(re.sub(r"<[^>]+>", "", str(line))).strip()[:80]
+        if text and text not in out:
+            out.append(text)
+        if len(out) >= 20:
+            break
+    return out
+
+
+def headline_pool(settings):
+    """Custom pool set hai to wahi, warna default sale headlines."""
+    custom = normalise_headlines((settings or {}).get("headlines"))
+    return custom or list(DEFAULT_HEADLINES)
+
+
+def pick_headline(settings):
+    """Agla headline (index persisted hai, preview bhi yahi dikhata hai).
+
+    Pool me 2+ headlines hon to lagataar do post me same headline kabhi
+    nahi aayega, kyunki har successful post par index +1 hota hai.
+    Headlines OFF hon to None (purana title line chalega).
+    """
+    settings = settings or {}
+    if settings.get("headlines_enabled", True) is False:
+        return None
+    pool = headline_pool(settings)
+    try:
+        index = int(settings.get("headline_index") or 0)
+    except (TypeError, ValueError):
+        index = 0
+    return pool[index % len(pool)]
+
 
 def utf16_len(text):
     return len(str(text).encode("utf-16-le")) // 2
@@ -210,7 +275,7 @@ def _render_footer(builder, parts, slots):
 
 
 def render_list(items, footer=None, emoji_slots=None, brand_emojis=None,
-                store_name="Cuppons Store", auto_logos=True):
+                store_name="Cuppons Store", auto_logos=True, headline=None):
     """One premium list post -> (plain_text, entity_dicts)."""
     if not items:
         raise CatalogError("no selected products to post")
@@ -226,9 +291,21 @@ def render_list(items, footer=None, emoji_slots=None, brand_emojis=None,
         categories[category].append(item)
 
     b = TextBuilder()
-    b.slot(slots, "header")
-    b.add(" ")
-    b.add(f"{store_name} — Live Prices", bold=True)
+    headline = strip_urls(re.sub(r"<[^>]+>", "", str(headline or ""))).strip()
+    if headline:
+        # BIG rotating sale headline, dono taraf premium header emoji
+        # (animated). Neeche store naam wali line har post me rehti hai.
+        b.slot(slots, "header")
+        b.add(" ")
+        b.add(headline, bold=True)
+        b.add(" ")
+        b.slot(slots, "header")
+        b.add("\n")
+        b.add(f"{store_name} — Live Prices", bold=True)
+    else:
+        b.slot(slots, "header")
+        b.add(" ")
+        b.add(f"{store_name} — Live Prices", bold=True)
     b.add(f"\n{DIVIDER}")
     for index, category in enumerate(order):
         b.add("\n\n" if index else "\n")

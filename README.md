@@ -22,7 +22,8 @@ Panel se sab control hota hai: **On/Off, Post Now, Preview, Send Test**
 Products select** (live catalog, tap = select/unselect, pages ke saath),
 **Selected** (per-product "Sold out bhi dikhe" toggle), **Footer**
 (bot username / mera username / link in bio / custom / none),
-**Delete-previous toggle, Edit-instead toggle, Premium emojis + Auto Logos (dono automatic)**.
+**Delete-previous toggle, Edit-instead toggle, Premium emojis + Auto Logos (dono automatic),
+🔥 Headlines (rotating sale headline), ▶️ Resume (safety pause hatao)**.
 Jo cheez type karni padti hai (group username, custom interval, footer
 text, premium emoji) wahan bot poochta hai, tum reply karte ho, save ho
 jata hai. Changes bina restart agle cycle se apply hote hain.
@@ -30,7 +31,8 @@ jata hai. Changes bina restart agle cycle se apply hote hain.
 ## List kaisi dikhegi
 
 ```
-🔥 Cuppons Store — Live Prices
+🔥 𝗖𝗨𝗣𝗣𝗢𝗡𝗦 𝗦𝗧𝗢𝗥𝗘 🔥
+Cuppons Store — Live Prices
 ━━━━━━━━━━━━━━━━━━
 🏷️ AI Tools
 🤖 ChatGPT Plus 1M — 💎 1.615 USDT · ✅ 12 in stock
@@ -64,6 +66,12 @@ post nahi hota — aur panel bot tumhe alert bhejta hai.
    numeric id dega. Wahi `ADMIN_ID` hai.
 3. **Supabase**: SQL Editor me `schema.sql` poora run karo (nayi
    `userbot_settings` table banegi, purani settings se alag).
+   **Pehle se deploy hai to bhi `schema.sql` dobara run karo** — ye
+   idempotent hai, sirf naye columns (`headlines`, `headlines_enabled`,
+   `headline_index`, `safety`) judenge, purana data/settings safe rahenge.
+   Schema dobara run na bhi karo to bot crash nahi hoga (headlines/safety
+   memory me rahenge aur bot alert dega), lekin restart par woh reset ho
+   sakte hain — isliye schema run karna best hai.
 4. **Render**: Web Service banao/redeploy karo.
    - Build command: `pip install -r requirements.txt`
    - Start command: `python bot.py`
@@ -97,7 +105,11 @@ post nahi hota — aur panel bot tumhe alert bhejta hai.
 - **Post Now** = abhi ek list post (group me, bina buttons/URL).
 - **Preview / Send Test** = exact list tumhare chat me; group me kuch nahi jata.
 - **Status** = on/off, group, interval, selected count, last post,
-  last catalog fetch.
+  last catalog fetch, **safety pause ki haalat** (reason + kab tak) aur
+  agla headline.
+- **🔥 Headlines** = rotating sale headline on/off, apni custom
+  headlines (ek line me ek), ya default par reset. Preview me agla
+  headline dikhta hai.
 - **Footer** default bot username hai. Apna username, Link in bio,
   custom text ya footer band — sab panel se.
 - **Delete previous** default ON: nayi list jaane ke baad purani delete,
@@ -132,10 +144,56 @@ par **Telegram Premium** hona chahiye. Premium na ho ya pack fetch fail
 ho jaye to saaf unicode emoji/icon dikhega, layout nahi tootega aur
 poster rukega nahi.
 
+## 🔥 Rotating sale headlines — same message baar-baar nahi
+
+Har post ke upar **bade bold aksharon me sale headline** aata hai aur
+**har post par badal jata hai** (lagataar do post me same headline kabhi
+nahi), taaki group walo ko har baar ek jaisa message na lage:
+
+```
+🔥 𝗖𝗨𝗣𝗣𝗢𝗡𝗦 𝗦𝗧𝗢𝗥𝗘 🔥
+🔥 𝗦𝗔𝗟𝗘 · 𝗦𝗔𝗟𝗘 · 𝗦𝗔𝗟𝗘 🔥
+🔥 💎 𝗔𝗟𝗟 𝗣𝗥𝗢𝗗𝗨𝗖𝗧𝗦 𝗔𝗧 𝗟𝗢𝗪 𝗣𝗥𝗜𝗖𝗘 🔥
+🔥 ⚡ 𝗣𝗥𝗘𝗠𝗜𝗨𝗠 𝗔𝗣𝗣𝗦 — 𝗟𝗢𝗪𝗘𝗦𝗧 𝗣𝗥𝗜𝗖𝗘𝗦 🔥
+... (kul 10 default headlines, rotation automatic)
+```
+
+- Headline ke **dono taraf premium (animated) emoji** lagta hai.
+  Dhyan do: **text khud Telegram par animate nahi ho sakta** — animated
+  hissa premium emoji hi hai, bade akshar unicode bold se aate hain.
+- Koi deposit-bonus headline nahi, koi URL nahi, koi fake discount % nahi.
+- Panel → **🔥 Headlines**: on/off toggle (default ON), **Custom
+  headlines** (apni lines bhejo, ek line me ek headline — default pool
+  replace ho jayega), **Default par reset**. Preview me agla headline
+  dikhta hai. Rotation ki position save rehti hai, restart par bhi
+  wahi se aage badhta hai.
+
+## 🛑 Auto safety — account safe rahe
+
+Userbot khud apni hifazat karta hai, tumhe kuch karna nahi padta:
+
+- **FloodWait** aaye to Telegram jitna bole utna + 5 sec buffer posting
+  pause, tumhe panel bot par alert, phir **automatic resume**.
+- **Group slowmode** ho to slowmode ke seconds + 2 pause, phir resume.
+- **Mute / ban / group private** ho jaye to posting **safety-pause** par
+  chali jati hai aur har 30 sec try **nahi** hota (baar-baar try karne se
+  account aur risk me padta). Tumhe turant alert milega; group check
+  karke panel me **▶️ Resume posting** dabao, tabhi post shuru hoga.
+  **Post Now bhi safety pause ko override nahi karta** — pehle Resume.
+- **Baaki send errors** par backoff badhta jata hai (30 → 60 → 120 →
+  240 → 300 sec). Lagataar **5 fail** par safety-pause + alert. Ek
+  successful post par counter reset ho jata hai.
+- Safety state Supabase me save rehta hai, **restart/redeploy par bhi
+  pause yaad rehta hai** — bot uthte hi spam shuru nahi karega.
+- **Preview / Send Test hamesha chalte hain** (group me kuch nahi jata),
+  pause ho to woh saaf bata bhi dete hain. Panel ke Home aur Status me
+  safety pause ka reason aur samay dikhta hai.
+
 ## Saved Messages backup commands
 
 Panel primary hai, lekin userbot ke Saved Messages me ye bhi chalte hain:
 `/on` `/off` `/postnow` `/preview` `/test` `/status` `/help`
+`/resume` (safety pause hatao)
 `/autoemojis` (premium slots packs se refresh)
 `/setemoji <slot> <premium emoji>` `/setbrandemoji <key> <premium emoji>`
 (dono sirf manual override ke liye hain, zaroori nahi)
@@ -147,7 +205,10 @@ Panel primary hai, lekin userbot ke Saved Messages me ye bhi chalte hain:
   promotion allowed ho. Pehle test group, phir asli group me observe karo.
 - **Delete-previous ON** rakho (default) taaki group me posts ka dher na lage.
 - Har cycle me +0–10 sec random jitter hai taaki timing robot-jaisi na lage.
-- Flood-wait aaye to bot rukta hai aur panel par alert bhejta hai.
+- Flood-wait/slowmode/mute par **auto safety** posting pause kar deta hai
+  aur panel par alert bhejta hai (upar wala section dekho). Pause ke
+  dauraan baar-baar Resume/Post Now dabakar try mat karo — Telegram ka
+  diya samay nikalne do, warna restriction lamba ho sakta hai.
 - Sirf wahi group lagao jahan promotion allowed hai. Bot khud group join nahi karta.
 - Control bot ka token aur session string kisi ko mat do — token sirf
   Render env me rakho, chat/code me kabhi nahi.
@@ -162,5 +223,9 @@ Mock catalog/panel par: one-product-per-line layout, premium emoji
 entity UTF-16 offsets, unicode fallback, dono stock flags, live price
 change, footer modes (URL kabhi nahi), panel transitions (select toggle,
 always toggle, interval, footer, group prompt), admin authorization,
-fetch-fail = no stale post, delete-previous. Live Telegram/Supabase test
-deploy ke baad panel se Preview + Post Now test group me karna hai.
+fetch-fail = no stale post, delete-previous, **headline rotation
+(no-repeat, custom pool, toggle off, premium flank offsets), auto safety
+(FloodWait/slowmode pause + auto-resume, mute manual pause + Resume,
+backoff + counter reset), schema idempotent columns**. Live
+Telegram/Supabase test deploy ke baad panel se Preview + Post Now test
+group me karna hai.
