@@ -319,6 +319,16 @@ Userbot khud apni hifazat karta hai, tumhe kuch karna nahi padta:
 
 ## Saved Messages backup commands
 
+**Khud list forward karne ke liye** usi Telegram account ke Saved Messages
+mein sirf `/list` type karke bhejo. Userbot usi message ko live prices,
+selected products, headline, formatting aur footer wali list mein badal dega.
+Premium account par configured custom emoji bhi dikhenge. List ko long press
+karo, **Forward** dabao aur group select karke bhejo.
+
+Ye command group mein khud kuch nahi bhejti. Poster OFF ya paused ho tab
+bhi list bana sakte ho, agar Telegram Saved Messages edit karne deta hai.
+Timer, headline rotation aur pichhla group post waise hi rahenge.
+
 Panel primary hai, lekin userbot ke Saved Messages me ye bhi chalte hain:
 `/on` `/off` `/postnow` `/preview` `/test` `/status` `/help`
 `/resume` (manual safety pause hatao)

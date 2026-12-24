@@ -545,8 +545,7 @@ async def send_preview(chat_id, test=False):
     # rotating headline hi dikhta hai.
     intro = "🧪 Send Test" if test else "👁 Preview"
     intro += f" · {logo_counts_text(plan.logo_counts)}"
-    if any(e["type"] == "custom_emoji" for e in plan.entities):
-        intro += "\nPremium emoji verify karne ke liye Saved Messages mein /preview bhejo."
+    intro += "\n📌 Saved Messages mein /list likho. List par Forward tap karke group chuno."
     if plan.headline:
         intro += f"\n🔥 Agla headline: {plan.headline}"
     safety = safety_line(settings)
@@ -830,6 +829,34 @@ async def on_panel_message(event):
 
 # ---------- Saved Messages backup commands (user client) ----------
 
+async def saved_list(message):
+    """Turn the owner's plain /list message into a manually shareable list."""
+    if message.fwd_from or message.media:
+        return
+    try:
+        settings = await load_settings()
+        plan = build_plan(settings, await fetch_products())
+    except SkipCycle as exc:
+        await message.edit(f"❌ {exc}", parse_mode=None, link_preview=False)
+        return
+    except Exception as exc:
+        log.warning("Saved list unavailable (%s)", type(exc).__name__)
+        await message.edit("❌ Live list nahi mili. Thodi der baad /list bhejo.",
+                           parse_mode=None, link_preview=False)
+        return
+
+    premium = await user_is_premium()
+    entities = to_telethon_entities(plan.entities, premium)
+    try:
+        await message.edit(plan.text, parse_mode=None, link_preview=False,
+                           formatting_entities=entities)
+    except DocumentInvalidError:
+        if not any(isinstance(e, MessageEntityCustomEmoji) for e in entities):
+            raise
+        await message.edit(plan.text, parse_mode=None, link_preview=False,
+                           formatting_entities=to_telethon_entities(plan.entities, False))
+
+
 async def on_saved_command(event):
     text = (event.raw_text or "").strip()
     if not text.startswith("/"):
@@ -837,6 +864,18 @@ async def on_saved_command(event):
     parts = text.split(maxsplit=1)
     cmd = parts[0].lower()
     arg = parts[1].strip() if len(parts) > 1 else ""
+    if cmd == "/list" and not arg:
+        try:
+            await saved_list(event.message)
+        except FloodWaitError as exc:
+            log.warning("Saved list edit FloodWait %ss", exc.seconds)
+            if control_bot is not None and ADMIN_ID:
+                await alert(f"Saved Messages mein /list edit par FloodWait {exc.seconds}s.")
+        except Exception as exc:
+            log.warning("Saved list edit failed (%s)", type(exc).__name__)
+            if control_bot is not None and ADMIN_ID:
+                await alert(f"Saved Messages mein /list edit nahi hua ({type(exc).__name__}).")
+        return
     try:
         if cmd == "/on":
             await save_settings({"enabled": True})
@@ -894,7 +933,8 @@ async def on_saved_command(event):
         elif cmd == "/help":
             await event.reply(
                 "Asli control inline-button panel me hai (control bot ko "
-                "/panel bhejo).\nSaved Messages backup: /on /off /postnow "
+                "/panel bhejo).\n/list — live list banao, phir Forward se group chuno.\n"
+                "Saved Messages backup: /on /off /postnow "
                 "/preview /test /status /resume (safety pause hatao)\n"
                 "/setemoji <slot> <premium emoji>\n"
                 "/setbrandemoji <key> <premium emoji>")
