@@ -49,7 +49,7 @@ from autoemoji import (
 )
 from catalog import CatalogError, parse_catalog, select_products
 from core import (
-    SkipCycle, build_plan, jitter, manual_logos, merge_settings, run_cycle,
+    SkipCycle, build_plan, jitter, legacy_flood_wait, manual_logos, merge_settings, run_cycle,
     safety_status,
 )
 from panel import (
@@ -282,7 +282,7 @@ def to_telethon_entities(entities, include_custom):
     return out
 
 
-async def send_plan(client, target, plan):
+async def send_plan(client, target, plan, *, allow_fallback=True):
     """Exact premium list bhejo. Custom emoji reject ho to unicode fallback."""
     premium = await user_is_premium()
     entities = to_telethon_entities(plan.entities, premium)
@@ -293,7 +293,7 @@ async def send_plan(client, target, plan):
     except SAFETY_ERRORS:
         raise  # flood/mute par retry nahi - core safety pause lagayega
     except Exception:
-        if not any(e["type"] == "custom_emoji" for e in plan.entities):
+        if not allow_fallback or not any(e["type"] == "custom_emoji" for e in plan.entities):
             raise
         log.warning("custom emoji send fail, unicode fallback bhej raha hu")
         return await client.send_message(
@@ -317,6 +317,7 @@ class GroupSender:
     def __init__(self, settings):
         self.settings = settings
         self._target = None
+        self.single_attempt = legacy_flood_wait(settings)
 
     async def _entity(self):
         global _group_cache
@@ -338,7 +339,8 @@ class GroupSender:
         return self._target
 
     async def send(self, plan):
-        msg = await send_plan(user_client, await self._entity(), plan)
+        msg = await send_plan(user_client, await self._entity(), plan,
+                              allow_fallback=not self.single_attempt)
         return msg.id
 
     async def edit(self, message_id, plan):
@@ -375,8 +377,27 @@ async def do_cycle(force=False):
         return await _post_cycle(force)
 
 
-async def _post_cycle(force):
-    settings = await load_settings()
+async def post_now():
+    """Same explicit owner action for the panel and Saved Messages."""
+    if _cycle_lock.locked():
+        return "Ek post process ho raha hai. Status check karo."
+    async with _cycle_lock:
+        settings = await load_settings()
+        if safety_status(settings)[0] and not legacy_flood_wait(settings):
+            return f"{safety_line(settings)}\nPost Now abhi nahi chalega."
+        try:
+            message_id = await _post_cycle(force=True, settings=settings)
+        except FloodWaitError as exc:
+            return f"⏳ FloodWait {exc.seconds}s — Telegram ne rok diya."
+        if message_id:
+            return "✅ List post gaya."
+        safety = safety_line(await load_settings())
+        return f"❌ Post nahi gaya.\n{safety or 'Alert/preview dekho.'}"
+
+
+async def _post_cycle(force, settings=None):
+    if settings is None:
+        settings = await load_settings()
     if not normalise_emoji_slots(settings.get("auto_emoji_slots")):
         # Pehli zaroorat par automatic fetch (throttled, fail = unicode).
         await fetch_auto_emoji_slots()
@@ -529,7 +550,9 @@ async def send_preview(chat_id, test=False):
     if plan.headline:
         intro += f"\n🔥 Agla headline: {plan.headline}"
     safety = safety_line(settings)
-    if safety:
+    if legacy_flood_wait(settings):
+        intro += f"\n{safety}"
+    elif safety:
         intro += (f"\n{safety}\nPreview/Test chalega, lekin group post "
                   "pause ke baad hi jayega.")
     await control_bot.send_message(chat_id, intro)
@@ -712,18 +735,7 @@ async def on_panel_callback(event):
         await control_bot.send_message(event.chat_id, prompt_text(transition.prompt))
         return
     if transition.action == "post_now":
-        safety = safety_line(settings)
-        if safety:
-            # Post Now safety pause ko override nahi karta.
-            note = f"{safety}\nPost Now abhi nahi chalega."
-        else:
-            try:
-                message_id = await do_cycle(force=True)
-                note = ("✅ List post gaya." if message_id
-                        else "❌ Post nahi gaya — alert/preview dekho.")
-            except FloodWaitError as e:
-                note = f"⏳ FloodWait {e.seconds}s — Telegram ne rok diya."
-        await control_bot.send_message(event.chat_id, note)
+        await control_bot.send_message(event.chat_id, await post_now())
     elif transition.action in ("preview", "send_test"):
         await send_preview(event.chat_id, test=transition.action == "send_test")
     elif transition.action == "create_logos":
@@ -838,13 +850,7 @@ async def on_saved_command(event):
                 await save_settings(transition.patch)
             await event.reply(transition.notice)
         elif cmd == "/postnow":
-            safety = safety_line(await load_settings())
-            if safety:
-                await event.reply(f"{safety}\nPost Now abhi nahi chalega.")
-            else:
-                message_id = await do_cycle(force=True)
-                await event.reply("✅ List post gaya." if message_id
-                                  else "❌ Post nahi gaya — alert dekho.")
+            await event.reply(await post_now())
         elif cmd in ("/preview", "/test", "/catalog"):
             settings = await load_settings()
             plan = build_plan(settings, await fetch_products())

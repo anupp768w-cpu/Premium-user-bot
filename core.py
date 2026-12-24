@@ -10,6 +10,7 @@ and save_state(). That keeps the cycle rules unit-testable with mocks:
 """
 
 import random
+import re
 import time
 from dataclasses import dataclass, field
 
@@ -117,6 +118,12 @@ def safety_status(settings, now=None):
     if safety["paused_until"] > now:
         return True, safety["reason"], safety["paused_until"], False
     return False, safety["reason"], safety["paused_until"], False
+
+
+def legacy_flood_wait(settings, now=None):
+    """Only pre-diagnostics timers lack an RPC name or attempt marker."""
+    paused, reason, _, manual = safety_status(settings, now)
+    return paused and not manual and bool(re.fullmatch(r"FloodWait [0-9]+s", reason))
 
 
 def classify_send_error(exc):
@@ -286,9 +293,8 @@ async def run_cycle(settings, fetch_products, sender, alert, save_state,
     persist karta hai. save_patch(dict) safety/headline_index jaise
     settings persist karta hai (na mile to sirf memory me rehta hai).
 
-    Safety pause active ho to Post Now (force) bhi post nahi karega -
-    timed pause khud hat jata hai. Send Test/Preview isse alag
-    hain, woh hamesha chalte hain.
+    Only an explicit Post Now can check a legacy, unidentified wait once.
+    Never retry a known Telegram wait or a manual pause here.
     """
     checked_at = time.time() if now is None else now
 
@@ -301,7 +307,8 @@ async def run_cycle(settings, fetch_products, sender, alert, save_state,
                 print(f"settings patch save nahi hua {patch!r}: {e!r}")
 
     paused, reason, paused_until, manual = safety_status(settings, checked_at)
-    if paused:
+    legacy_check = force and legacy_flood_wait(settings, checked_at)
+    if paused and not legacy_check:
         if manual:
             await alert(
                 f"🛑 Safety pause active hai ({reason}). Post nahi gaya. "
@@ -333,13 +340,25 @@ async def run_cycle(settings, fetch_products, sender, alert, save_state,
     last_posted = dict(settings.get("last_posted") or {})
     prev_id = (last_posted.get("message_id")
                if last_posted.get("group") == settings["group_target"] else None)
+    if legacy_check:
+        # Keep the deadline in storage until success. A restart or a failed
+        # send must not re-arm this check or enable automatic retry.
+        marked = dict(settings["safety"], reason=reason + " (Post Now tried)")
+        if save_patch is None:
+            return None
+        try:
+            await save_patch({"safety": marked})
+        except Exception:
+            await alert("Post Now ka status save nahi hua. Post nahi bheja.")
+            return None
+        settings["safety"] = marked
     message_id = None
     try:
         if settings.get("edit_instead") and prev_id:
             try:
                 message_id = await sender.edit(int(prev_id), plan)
             except Exception as e:
-                if classify_send_error(e)[0] != "generic":
+                if legacy_check or classify_send_error(e)[0] != "generic":
                     raise  # flood/mute par dobara send try karna risky hai
                 print(f"edit failed, naya post bhej raha hu: {e!r}")
                 message_id = None
@@ -348,6 +367,9 @@ async def run_cycle(settings, fetch_products, sender, alert, save_state,
     except Exception as e:
         # Auto safety: pause/backoff persist karo, admin ko batao,
         # is cycle me aur try nahi hoga.
+        if legacy_check and classify_send_error(e)[0] == "generic":
+            await alert(f"Post Now fail ({type(e).__name__}). Purana timer abhi active hai.")
+            return None
         safety, note = apply_send_error(settings.get("safety"), e, now)
         await persist({"safety": safety})
         if note:

@@ -95,3 +95,70 @@ class FloodTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("SendMessageRequest", notice)
         self.assertNotIn("private message", notice)
         self.assertEqual(state["paused_until"], 199)
+
+    def legacy_setup(self):
+        self.settings["safety"] = {"paused_until": 20000, "reason": "FloodWait 19685s"}
+        self.plan = SimpleNamespace(items=[], headline="", text="list", entities=[
+            {"type": "custom_emoji", "offset": 0, "length": 1, "document_id": "1"}
+        ])
+        self.client.send_message = AsyncMock(return_value=SimpleNamespace(id=12))
+        self.save = AsyncMock(side_effect=self.settings.update)
+        for ctx in (
+            patch("time.time", return_value=10000),
+            patch.object(bot, "load_settings", AsyncMock(side_effect=lambda: dict(self.settings))),
+            patch.object(bot, "save_settings", self.save),
+            patch.object(bot, "fetch_products", AsyncMock(return_value=[])),
+            patch.object(bot, "fetch_auto_emoji_slots", AsyncMock()),
+            patch.object(bot, "user_is_premium", AsyncMock(return_value=True)),
+            patch.object(bot, "alert", AsyncMock()),
+            patch.object(bot, "info", {}),
+            patch.object(core, "build_plan", return_value=self.plan),
+        ):
+            ctx.start()
+            self.addCleanup(ctx.stop)
+
+    async def test_only_explicit_post_now_can_check_legacy_wait(self):
+        self.legacy_setup()
+        self.assertIn("Post Now", panel.safety_line(self.settings))
+        await bot.do_cycle()
+        self.client.send_message.assert_not_awaited()
+        event = SimpleNamespace(raw_text="/postnow", reply=AsyncMock())
+        await bot.on_saved_command(event)
+        self.client.send_message.assert_awaited_once()
+        self.assertIn("✅", event.reply.await_args.args[0])
+        self.assertFalse(core.safety_status(self.settings)[0])
+        self.assertTrue(self.settings["enabled"])
+        self.assertEqual(self.settings["last_posted"]["message_id"], 12)
+
+    async def test_new_flood_replaces_legacy_timer_and_blocks_second_try(self):
+        self.legacy_setup()
+        self.client.get_entity.side_effect = FloodWaitError(ResolveUsernameRequest("example"), 123)
+        self.assertIn("ResolveUsernameRequest", await bot.post_now())
+        self.assertEqual(self.settings["safety"]["paused_until"], 10123)
+        self.assertIn("abhi nahi", await bot.post_now())
+        self.client.get_entity.assert_awaited_once()
+        self.client.send_message.assert_not_awaited()
+
+    async def test_ambiguous_send_does_not_retry_or_clear_timer(self):
+        self.legacy_setup()
+        self.client.send_message.side_effect = TimeoutError()
+        await bot.post_now()
+        await bot.post_now()
+        self.client.send_message.assert_awaited_once()
+        self.assertEqual(self.settings["safety"]["paused_until"], 20000)
+        self.assertFalse(core.legacy_flood_wait(self.settings))
+
+    async def test_no_send_when_attempt_cannot_be_saved(self):
+        self.legacy_setup()
+        self.save.side_effect = RuntimeError("offline")
+        await bot.post_now()
+        self.client.send_message.assert_not_awaited()
+
+    async def test_no_legacy_check_for_manual_slowmode_or_new_wait(self):
+        self.legacy_setup()
+        for reason, manual in [("FloodWait 19685s", True), ("SlowMode 120s", False),
+                               ("FloodWait 100s (SendMessageRequest)", False)]:
+            self.settings["safety"].update(reason=reason, manual=manual)
+            self.assertIn("abhi nahi", await bot.post_now())
+        self.client.get_entity.assert_not_awaited()
+        self.save.assert_not_awaited()

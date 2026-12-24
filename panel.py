@@ -19,7 +19,7 @@ from catalog import format_price, normalise_selection, stock_label, strip_urls, 
 from autoemoji import SLOT_MATCH
 from design import Design, STYLES, TEMPLATES, WORDING
 from logos import BRANDS, PAYMENTS, LAYOUTS, display_names, display_slots, layout_mode, show_stock
-from core import MIN_INTERVAL, cleared_safety, safety_status
+from core import MIN_INTERVAL, cleared_safety, legacy_flood_wait, safety_status
 from render import (
     EMOJI_SLOTS, FOOTER_MODES, headline_pool, normalise_brand_emojis,
     normalise_emoji_slots, normalise_headlines, pick_headline,
@@ -82,6 +82,8 @@ def safety_line(settings, now=None):
     hours, remainder = divmod(remaining, 3600)
     minutes, seconds = divmod(remainder, 60)
     after = "phir automatic resume" if settings.get("enabled") else "Poster OFF hai"
+    if legacy_flood_wait(settings, now):
+        after = "🚀 Post Now se abhi ek baar try kar sakte ho."
     return (f"⏳ {reason} — {until} IST tak "
             f"({hours:02}:{minutes:02}:{seconds:02} baaki), {after}")
 

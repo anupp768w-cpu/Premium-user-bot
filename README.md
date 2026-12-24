@@ -296,6 +296,12 @@ Userbot khud apni hifazat karta hai, tumhe kuch karna nahi padta:
   **Status → Refresh** se baaki time dekho. Poster ON ho to wait ke baad
   automatic posting chalegi. Resume button ya /resume FloodWait nahi hatata.
   Purane saved wait ka end time deploy se nahi badlega.
+- Agar purane alert mein sirf `FloodWait 19685s` jaise seconds hain aur request
+  ka naam nahi hai, owner **Post Now** ya Saved Messages mein `/postnow` se
+  ek baar abhi regular group mein post try kar sakta hai. Success par purana
+  timer clear hoga. Poster ON hai to automatic posting bhi chalne lagegi.
+  Naya FloodWait aaya to uska time aur request naam Status mein dikhega.
+  Known waits, manual pauses aur Stars group ke liye ye option nahi hai.
 - **Group slowmode** ho to slowmode ke seconds + 2 pause, phir resume.
 - **Mute / ban / group private** ho jaye to posting **safety-pause** par
   chali jati hai aur har 30 sec try **nahi** hota (baar-baar try karne se
