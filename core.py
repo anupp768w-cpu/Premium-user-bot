@@ -76,7 +76,7 @@ def merge_settings(raw):
 
 # ---------- auto safety (account safe rahe) ----------
 #
-# FloodWait / SlowMode: Telegram jitna bole utna + buffer pause, phir
+# FloodWait: Telegram ka wait. SlowMode: wait + 2 sec buffer. Phir
 # automatic resume. Mute/ban/private group: manual pause - panel se
 # Resume dabane tak koi retry nahi (har 30 sec try karne se account aur
 # risk me padega). Baaki send errors: exponential backoff 30->60->120->
@@ -144,13 +144,13 @@ def apply_send_error(safety, exc, now=None):
     safety = normalise_safety(safety)
     kind, seconds = classify_send_error(exc)
     if kind == "flood":
-        pause = seconds + 5
-        safety.update(paused_until=now + pause, manual=False,
-                      reason=f"FloodWait {seconds}s")
+        request = getattr(exc, "request", None)
+        method = type(request).__name__ if request is not None else "request unknown"
+        safety.update(paused_until=now + seconds, manual=False,
+                      reason=f"FloodWait {seconds}s ({method})")
         return safety, (
-            f"🛑 FloodWait: Telegram ne {seconds} sec rok diya hai. "
-            f"Account safe rakhne ke liye posting {pause} sec pause hai, "
-            "phir automatic resume hoga. Interval badhane par socho.")
+            f"⏳ FloodWait ({method}) — {seconds} sec. "
+            "Status mein bacha hua time dekho. Poster ON hai to wait ke baad khud chalega.")
     if kind == "slowmode":
         pause = seconds + 2
         safety.update(paused_until=now + pause, manual=False,
@@ -287,10 +287,10 @@ async def run_cycle(settings, fetch_products, sender, alert, save_state,
     settings persist karta hai (na mile to sirf memory me rehta hai).
 
     Safety pause active ho to Post Now (force) bhi post nahi karega -
-    pehle panel se Resume dabana padega. Send Test/Preview isse alag
+    timed pause khud hat jata hai. Send Test/Preview isse alag
     hain, woh hamesha chalte hain.
     """
-    now = time.time() if now is None else now
+    checked_at = time.time() if now is None else now
 
     async def persist(patch):
         settings.update(patch)
@@ -300,18 +300,18 @@ async def run_cycle(settings, fetch_products, sender, alert, save_state,
             except Exception as e:  # post ho gaya, save fail par crash nahi
                 print(f"settings patch save nahi hua {patch!r}: {e!r}")
 
-    paused, reason, paused_until, manual = safety_status(settings, now)
+    paused, reason, paused_until, manual = safety_status(settings, checked_at)
     if paused:
         if manual:
             await alert(
                 f"🛑 Safety pause active hai ({reason}). Post nahi gaya. "
                 "Problem check karke panel se ▶️ Resume dabao, phir post hoga.")
         else:
-            remaining = max(int(paused_until - now), 0)
+            remaining = max(int(paused_until - checked_at), 0)
             await alert(
                 f"🛑 Safety pause active hai ({reason}), abhi ~{remaining} "
                 "sec bache hain. Post nahi gaya; pause khatam hote hi "
-                "automatic resume hoga, ya panel se ▶️ Resume dabao.")
+                "Poster ON hai to automatic resume hoga.")
         return None
     if not settings.get("group_target"):
         await alert("Koi group set nahi hai. Panel me Group se set karo.")

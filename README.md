@@ -287,8 +287,15 @@ The rotation uses the existing `headline_index` setting.
 
 Userbot khud apni hifazat karta hai, tumhe kuch karna nahi padta:
 
-- **FloodWait** aaye to Telegram jitna bole utna + 5 sec buffer posting
-  pause, tumhe panel bot par alert, phir **automatic resume**.
+- **FloodWait** mein alert aur Status par Telegram request ka naam dikhega,
+  agar Telethon ne diya ho. ResolveUsernameRequest ya GetChannelsRequest
+  group ki details ke liye hoti hai. SendMessageRequest post bhejti hai.
+  App se manual post chal sakta hai jab bot ki koi ek request ruki ho.
+- Bot usi group ki details 10 minute tak reuse karta hai. Group badalne par
+  fresh lookup hota hai. FloodWait mein koi extra buffer nahi lagta.
+  **Status → Refresh** se baaki time dekho. Poster ON ho to wait ke baad
+  automatic posting chalegi. Resume button ya /resume FloodWait nahi hatata.
+  Purane saved wait ka end time deploy se nahi badlega.
 - **Group slowmode** ho to slowmode ke seconds + 2 pause, phir resume.
 - **Mute / ban / group private** ho jaye to posting **safety-pause** par
   chali jati hai aur har 30 sec try **nahi** hota (baar-baar try karne se
@@ -308,7 +315,7 @@ Userbot khud apni hifazat karta hai, tumhe kuch karna nahi padta:
 
 Panel primary hai, lekin userbot ke Saved Messages me ye bhi chalte hain:
 `/on` `/off` `/postnow` `/preview` `/test` `/status` `/help`
-`/resume` (safety pause hatao)
+`/resume` (manual safety pause hatao)
 `/autoemojis` (premium slots packs se refresh)
 `/setemoji <slot> <premium emoji>` `/setbrandemoji <key> <premium emoji>`
 (dono sirf manual override ke liye hain, zaroori nahi)

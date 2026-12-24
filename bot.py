@@ -49,7 +49,7 @@ from autoemoji import (
 )
 from catalog import CatalogError, parse_catalog, select_products
 from core import (
-    SkipCycle, build_plan, cleared_safety, jitter, manual_logos, merge_settings, run_cycle,
+    SkipCycle, build_plan, jitter, manual_logos, merge_settings, run_cycle,
     safety_status,
 )
 from panel import (
@@ -304,6 +304,13 @@ async def send_plan(client, target, plan):
 
 # ---------- poster ----------
 
+# A fresh GroupSender is created every cycle. Reuse only this client's
+# last successful group lookup, never a failed lookup or another target.
+_GROUP_TTL = 600
+_group_cache = None
+_cycle_lock = asyncio.Lock()
+
+
 class GroupSender:
     """run_cycle ka sender: group post, bina buttons, bina URL."""
 
@@ -312,10 +319,21 @@ class GroupSender:
         self._target = None
 
     async def _entity(self):
+        global _group_cache
         if self._target is None:
             raw = self.settings["group_target"].strip()
-            self._target = await user_client.get_entity(
-                int(raw) if raw.lstrip("-").isdigit() else raw)
+            if _group_cache is not None:
+                client, target, expires, entity = _group_cache
+                if client is user_client and target == raw and time.monotonic() < expires:
+                    self._target = entity
+            if self._target is None:
+                _group_cache = None
+                entity = await user_client.get_entity(
+                    int(raw) if raw.lstrip("-").isdigit() else raw)
+                check_regular_group(entity, self.settings)
+                _group_cache = (user_client, raw, time.monotonic() + _GROUP_TTL, entity)
+                self._target = entity
+                return entity
         check_regular_group(self._target, self.settings)
         return self._target
 
@@ -352,6 +370,12 @@ async def alert(text):
 
 
 async def do_cycle(force=False):
+    # Re-read the pause after any simultaneous Post Now / automatic cycle.
+    async with _cycle_lock:
+        return await _post_cycle(force)
+
+
+async def _post_cycle(force):
     settings = await load_settings()
     if not normalise_emoji_slots(settings.get("auto_emoji_slots")):
         # Pehli zaroorat par automatic fetch (throttled, fail = unicode).
@@ -378,7 +402,7 @@ async def poster_loop():
                 # Safety pause: try hi nahi karna. Timed pause khatam
                 # hone par automatic resume, manual par Resume button.
                 wait = 30 if manual else min(
-                    max(paused_until - time.time(), 5), 60)
+                    max(paused_until - time.time(), 0), 60)
                 await asyncio.sleep(wait)
                 continue
             await do_cycle()
@@ -386,7 +410,7 @@ async def poster_loop():
             paused, _r, paused_until, manual = safety_status(settings)
             if paused and not manual:
                 await asyncio.sleep(min(
-                    max(paused_until - time.time(), 5),
+                    max(paused_until - time.time(), 0),
                     settings["interval_seconds"] + jitter(settings) + 300))
             else:
                 await asyncio.sleep(
@@ -396,7 +420,7 @@ async def poster_loop():
             # state core pehle hi persist kar chuka hota hai jab send
             # fail hota hai; yahan sirf rukna hai.
             log.warning("FloodWait %ss", e.seconds)
-            await asyncio.sleep(e.seconds + 5)
+            await asyncio.sleep(e.seconds)
         except Exception as e:
             log.exception("poster loop error")
             await alert(f"Poster error: {type(e).__name__}: {e}")
@@ -507,7 +531,7 @@ async def send_preview(chat_id, test=False):
     safety = safety_line(settings)
     if safety:
         intro += (f"\n{safety}\nPreview/Test chalega, lekin group post "
-                  "Resume ke baad hi jayega.")
+                  "pause ke baad hi jayega.")
     await control_bot.send_message(chat_id, intro)
     await send_plan(control_bot, chat_id, plan)
 
@@ -691,8 +715,7 @@ async def on_panel_callback(event):
         safety = safety_line(settings)
         if safety:
             # Post Now safety pause ko override nahi karta.
-            note = (f"{safety}\nPost Now bhi abhi nahi chalega — pehle "
-                    "▶️ Resume dabao.")
+            note = f"{safety}\nPost Now abhi nahi chalega."
         else:
             try:
                 message_id = await do_cycle(force=True)
@@ -810,13 +833,14 @@ async def on_saved_command(event):
             await save_settings({"enabled": False})
             await event.reply("Poster OFF ⏹")
         elif cmd == "/resume":
-            await save_settings({"safety": cleared_safety()})
-            await event.reply("▶️ Safety pause hata diya, posting resume.")
+            transition = apply_callback("resume_safety", await load_settings(), panel_state)
+            if transition.patch:
+                await save_settings(transition.patch)
+            await event.reply(transition.notice)
         elif cmd == "/postnow":
             safety = safety_line(await load_settings())
             if safety:
-                await event.reply(f"{safety}\nPost Now abhi nahi chalega — "
-                                  "pehle /resume ya panel se Resume dabao.")
+                await event.reply(f"{safety}\nPost Now abhi nahi chalega.")
             else:
                 message_id = await do_cycle(force=True)
                 await event.reply("✅ List post gaya." if message_id

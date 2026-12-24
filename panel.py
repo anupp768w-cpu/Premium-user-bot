@@ -9,6 +9,7 @@ product keys through short hashes kept in PanelState.key_map.
 """
 
 import hashlib
+import math
 import re
 import time
 from dataclasses import dataclass, field, replace
@@ -63,6 +64,11 @@ def _back():
     return [("⬅️ Back", "home")]
 
 
+def flood_active(settings, now=None):
+    paused, reason, _, manual = safety_status(settings, now)
+    return paused and not manual and reason.startswith("FloodWait")
+
+
 def safety_line(settings, now=None):
     """Safety pause ki ek line, ya '' jab pause nahi hai."""
     paused, reason, paused_until, manual = safety_status(settings, now)
@@ -71,10 +77,13 @@ def safety_line(settings, now=None):
     if manual:
         return f"🛑 Safety pause: {reason} — Resume dabane tak post band hai"
     now = time.time() if now is None else now
-    remaining = max(int(paused_until - now), 0)
-    until = datetime.fromtimestamp(paused_until, IST).strftime("%H:%M:%S")
-    return (f"🛑 Safety pause: {reason} — {until} IST tak "
-            f"(~{remaining} sec), phir automatic resume")
+    remaining = max(math.ceil(paused_until - now), 0)
+    until = datetime.fromtimestamp(paused_until, IST).strftime("%d %b %H:%M:%S")
+    hours, remainder = divmod(remaining, 3600)
+    minutes, seconds = divmod(remainder, 60)
+    after = "phir automatic resume" if settings.get("enabled") else "Poster OFF hai"
+    return (f"⏳ {reason} — {until} IST tak "
+            f"({hours:02}:{minutes:02}:{seconds:02} baaki), {after}")
 
 
 def home_screen(settings, status_line="", now=None):
@@ -113,7 +122,7 @@ def home_screen(settings, status_line="", now=None):
          (f"✏️ Edit instead: {'ON' if settings.get('edit_instead') else 'OFF'}",
           "toggle_edit")],
     ]
-    if safety:
+    if safety and not flood_active(settings, now):
         buttons.insert(0, [("▶️ Resume posting (safety pause hatao)",
                             "resume_safety")])
     return Screen(text, buttons)
@@ -456,7 +465,7 @@ def status_screen(settings, info, now=None):
         f"Last catalog fetch: {info.get('last_fetch') or 'kabhi nahi'}"
     )
     rows = [[("🔄 Refresh", "status")]]
-    if safety:
+    if safety and not flood_active(settings, now):
         rows.insert(0, [("▶️ Resume posting (safety pause hatao)",
                          "resume_safety")])
     rows.append(_back())
@@ -630,8 +639,13 @@ def apply_callback(data, settings, state):
     if data == "status":
         return Transition(screen="status")
     if data == "resume_safety":
+        if flood_active(settings):
+            return Transition(screen="status", notice=safety_line(settings))
+        if not safety_status(settings)[0]:
+            return Transition(notice="Koi safety pause nahi hai. Status check karo.")
         return Transition(patch={"safety": cleared_safety()}, screen="home",
-                          notice="▶️ Safety pause hata diya, posting resume")
+                          notice="Safety pause hata diya." if settings.get("enabled")
+                          else "Safety pause hata diya. Poster abhi OFF hai.")
     if data == "headlines":
         return Transition(screen="headlines")
     if data == "toggle_headlines":
