@@ -14,7 +14,7 @@ import json
 import re
 import unicodedata
 
-from logos import PAYMENTS, show_prices as prices_visible, show_stock as stock_visible
+from logos import PAYMENTS, reseller_mode, show_prices as prices_visible, show_stock as stock_visible
 from design import Design
 from wording import message_pool
 from autoemoji import brand_icon_for
@@ -100,7 +100,7 @@ def headline_pool(settings):
     """Keep owner headlines ahead of message titles and the original list rotation."""
     custom = normalise_headlines((settings or {}).get("headlines"))
     prices = prices_visible(settings)
-    if not prices:
+    if not prices or reseller_mode(settings):
         custom = [line for line in custom if not contains_amount(line)]
     if custom:
         return custom
@@ -392,7 +392,7 @@ def render_list(items, footer=None, emoji_slots=None, brand_emojis=None,
                 store_name="Cuppons Store", auto_logos=True, headline=None,
                 show_stock=True, layout="spaced", names=None,
                 template="classic", style="original", intro="",
-                show_prices=True, show_payments=True):
+                show_prices=True, show_payments=True, reseller=False):
     """One premium list post -> (plain_text, entity_dicts)."""
     if not items:
         raise CatalogError("no selected products to post")
@@ -401,6 +401,8 @@ def render_list(items, footer=None, emoji_slots=None, brand_emojis=None,
     b = TextBuilder()
     headline = strip_urls(re.sub(r"<[^>]+>", "", str(headline or ""))).strip()
     _header(b, slots, headline, store_name, style, len(items), show_prices)
+    if reseller:
+        b.add("\n🤝 ").add("Sell for Resellers", bold=True)
     rule = "\n" + RULES.get(style, DIVIDER)
     b.add(rule).add("\n")
     if intro:

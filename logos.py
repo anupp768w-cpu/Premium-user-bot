@@ -62,6 +62,10 @@ def show_prices(settings):
     return display_slots(settings).get("_show_prices", True) is not False
 
 
+def reseller_mode(settings):
+    return display_slots(settings).get("_reseller") is True
+
+
 def show_payments(settings):
     return display_slots(settings).get("_show_payments", True) is not False
 

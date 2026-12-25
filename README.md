@@ -53,6 +53,30 @@ Jo cheez type karni padti hai (group username, custom interval, footer
 text, premium emoji) wahan bot poochta hai, tum reply karte ho, save ho
 jata hai. Changes bina restart agle cycle se apply hote hain.
 
+## 🤝 Sell for Resellers
+
+Retail pricing stays active until you enable reseller mode. No database
+migration is required.
+
+1. Use your existing Cuppons Store reseller key. If you have never generated
+   one, open **API → Generate API Key** in the store bot. Regenerating a key
+   invalidates the previous key, including for other integrations.
+2. In the **Premium User Bot** service on Render, open **Environment** and add
+   `RESELLER_API_KEY` as a secret. Save and redeploy. Keep the key private.
+   It can authorize purchases, but this integration only reads products.
+3. In the private control panel, open **Sell for Resellers: OFF**. Review the
+   preview and tap **Enable reseller mode**. Use **Prices ON** to display the
+   amounts. Tap **Sell for Resellers: ON** to return to retail pricing.
+4. For a single copy, send `/list reseller` in Saved Messages. This respects
+   price visibility and leaves scheduled posts unchanged.
+
+The userbot requests `GET https://cupponsstore.shop/api/v1/products` using
+the `X-API-Key` header. Each post uses the store's final `price_usd` and
+stock for each product key. Only products listed in that feed are eligible.
+The bot skips the post if the API is unavailable or no selected products
+qualify. It never estimates a discount. The heading **Sell for Resellers**
+identifies these posts. Check custom text for any manually typed retail rates.
+
 ## ✍️ English message text
 
 **Hide prices for every post** with `/panel` → **💰 Prices** → **OFF**.
@@ -196,6 +220,7 @@ post nahi hota — aur panel bot tumhe alert bhejta hai.
    | `CONTROL_BOT_TOKEN` | Panel ke liye haan | naye control bot ka token; sirf Render env me |
    | `ADMIN_ID` | Panel ke liye haan | tumhari Telegram user id |
    | `STORE_API_URL` | Nahi | default `https://cupponsstore.shop/w/api/products` |
+   | `RESELLER_API_KEY` | Reseller mode only | Secret from Cuppons Store → API |
 
 6. Deploy ke baad apne **control bot** ko `/panel` bhejo. Pehle
    **test group** me try karo, phir asli promotion group lagao.

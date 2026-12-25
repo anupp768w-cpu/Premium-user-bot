@@ -15,7 +15,7 @@ import re
 import time
 from dataclasses import dataclass, field
 
-from logos import (PAYMENTS, brand_slug, display_names, display_slots,
+from logos import (PAYMENTS, brand_slug, display_names, display_slots, reseller_mode,
                    show_payments, show_prices, show_stock, with_logos)
 from design import Design
 from wording import message_text
@@ -279,6 +279,11 @@ def build_plan(settings, products):
         raise SkipCycle("Koi product select nahi hai. Panel me Products se "
                         "select karo, phir post hoga.")
     items, missing, hidden = select_products(products, settings["selected"])
+    reseller = reseller_mode(settings)
+    if any(item.get("reseller", False) != reseller for item in items):
+        raise SkipCycle("The catalog does not match the selected pricing mode. Refresh the list.")
+    if reseller and not items:
+        raise SkipCycle("No selected items are available in the reseller catalog. Check Select products.")
     if not items:
         raise SkipCycle(
             "Selected products me se koi list me dikhane layak nahi hai "
@@ -307,7 +312,7 @@ def build_plan(settings, products):
     design = Design.current(settings)
     names = display_names(settings)
     prices = show_prices(settings)
-    if not prices:
+    if not prices or reseller:
         if footer and contains_amount(footer.get("text", "")):
             footer = None
         # Use the same cleaned names in the introduction and the product rows.
@@ -322,7 +327,8 @@ def build_plan(settings, products):
         items, footer=footer, emoji_slots=slots, brand_emojis=brands,
         auto_logos=auto_logos, headline=headline, show_stock=show_stock(settings),
         layout=design.layout, template=design.template, style=design.style,
-        names=names, intro=intro, show_prices=prices, show_payments=show_payments(settings))
+        names=names, intro=intro, show_prices=prices, show_payments=show_payments(settings),
+        reseller=reseller)
     if len(text) > 4096:
         raise SkipCycle("List 4096 characters se badi hai. Compact layout, short names "
                         "ya kam products select karo.")

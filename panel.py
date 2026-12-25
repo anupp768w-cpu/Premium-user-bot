@@ -18,7 +18,7 @@ from datetime import datetime, timedelta, timezone
 from catalog import format_price, normalise_selection, stock_label, strip_urls, toggle_always, toggle_selection
 from autoemoji import SLOT_MATCH
 from design import Design, STYLES, TEMPLATES, WORDING
-from logos import (BRANDS, PAYMENTS, LAYOUTS, display_names, display_slots, layout_mode,
+from logos import (BRANDS, PAYMENTS, LAYOUTS, display_names, display_slots, layout_mode, reseller_mode,
                    show_payments, show_prices, show_stock)
 from core import (MIN_INTERVAL, cleared_safety, legacy_flood_wait, post_delay,
                   recovery_interval, safety_status)
@@ -94,6 +94,7 @@ def home_screen(settings, status_line="", now=None):
     enabled = bool(settings.get("enabled"))
     selected = normalise_selection(settings.get("selected"))
     safety = safety_line(settings, now)
+    reseller = reseller_mode(settings)
     headlines_on = settings.get("headlines_enabled", True) is not False
     text = (
         "🎛️ Cuppons Store — Userbot Control\n"
@@ -115,6 +116,8 @@ def home_screen(settings, status_line="", now=None):
         [("✍️ Message text", "words"), ("🎨 Templates & styles", "design")],
         [(f"💰 Prices: {'ON' if show_prices(settings) else 'OFF'}", "toggle_prices"),
          (f"💳 Payments: {'ON' if show_payments(settings) else 'OFF'}", "toggle_payments")],
+        [(f"🤝 Sell for Resellers: {'ON' if reseller else 'OFF'}",
+          "reseller_off" if reseller else "reseller_preview")],
         [("🎨 Layout", "layout"), ("🟣 MUSE AI logo", "muse")],
         [("🛍 Select products", "products:0"), ("📌 Selected", "selected:0")],
         [(f"📦 Show stock: {'ON' if show_stock(settings) else 'OFF'}", "toggle_stock"),
@@ -222,8 +225,8 @@ def products_screen(products, settings, state, page=0):
         nav.append(("Next ➡️", f"products:{page + 1}"))
     buttons += [nav, [("📌 Selected dekho", "selected:0")], _back()]
     return Screen(
-        f"🛍 Select products karo (tap = select/unselect)\n"
-        f"Selected: {len(selected)} · live price/stock", buttons)
+        f"🛍 Select products · {'Reseller API' if reseller_mode(settings) else 'Retail'}\n"
+        f"Selected: {len(selected)} · live prices and stock", buttons)
 
 
 def selected_screen(settings, state, page=0, catalog_by_key=None):
@@ -256,7 +259,7 @@ def selected_screen(settings, state, page=0, catalog_by_key=None):
         nav.append(("Next ➡️", f"selected:{page + 1}"))
     buttons += [nav, _back()]
     return Screen(
-        "📌 Naam tap karo • Rename, order ya logo badlo\n"
+        f"📌 {'Reseller API' if reseller_mode(settings) else 'Retail'} · Tap to rename or reorder\n"
         "Sold out bhi dikhe ON = stock 0 par bhi list me rahega;\n"
         "OFF = stock 0 par hide, restock par automatic wapas.", buttons)
 
@@ -467,6 +470,7 @@ def status_screen(settings, info, now=None):
         f"Selected: {len(selected)} products\n"
         f"Prices: {'ON' if show_prices(settings) else 'OFF'} · "
         f"Payments: {'ON' if show_payments(settings) else 'OFF'}\n"
+        f"Price source: {'Reseller API' if reseller_mode(settings) else 'Retail'}\n"
         f"Footer: {settings.get('footer_mode') or 'bot'} "
         f"(@{settings.get('bot_username') or 'TheCupponsStoreBot'})\n"
         f"Delete previous: {settings.get('delete_previous', True)} · "

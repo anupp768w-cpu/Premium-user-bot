@@ -39,7 +39,7 @@ import panel as panel_mod
 from design import Design
 from stars import StarsPanel, check_regular_group
 from logo_pack import PackError, prepare_muse_png, publish_muse_logo, sync_pack
-from logos import PACK_EMOJIS, display_slots, with_logos
+from logos import PACK_EMOJIS, display_slots, reseller_mode, show_prices, with_logos
 from autoemoji import (
     AUTO_PACKS, SLOT_MATCH, logo_counts_text, logo_source_counts, match_auto_slots,
 )
@@ -75,6 +75,9 @@ SUPABASE_URL = _env("SUPABASE_URL").rstrip("/")
 SUPABASE_KEY = _env("SUPABASE_KEY")  # service_role
 STORE_API_URL = _env("STORE_API_URL", required=False,
                      default="https://cupponsstore.shop/w/api/products")
+# Never forward the wallet-capable reseller key to the configurable retail URL.
+RESELLER_PRODUCTS_URL = "https://cupponsstore.shop/api/v1/products"
+RESELLER_API_KEY = _env("RESELLER_API_KEY", required=False)
 CONTROL_BOT_TOKEN = _env("CONTROL_BOT_TOKEN", required=False)      # control panel bot
 ADMIN_ID = int(_env("ADMIN_ID", required=False, default="0") or 0)
 PORT = int(os.environ.get("PORT", "10000"))
@@ -165,26 +168,38 @@ async def save_settings(patch):
 
 # ---------- live catalog ----------
 
-async def fetch_products():
+async def fetch_products(settings):
+    reseller = reseller_mode(settings)
+    source = "Reseller API" if reseller else "Retail"
+    headers = {"Accept": "application/json"}
     try:
-        r = await http.get(STORE_API_URL, headers={"Accept": "application/json"})
+        if reseller:
+            if not RESELLER_API_KEY:
+                raise CatalogError("Set RESELLER_API_KEY in Render → Environment and redeploy.")
+            headers["X-API-Key"] = RESELLER_API_KEY
+        url = RESELLER_PRODUCTS_URL if reseller else STORE_API_URL
+        r = await http.get(url, headers=headers, follow_redirects=False)
+        if reseller and r.status_code in (401, 403):
+            raise CatalogError("Reseller access denied. Check RESELLER_API_KEY and API access.")
         r.raise_for_status()
-        products = parse_catalog(r.json())
+        products = parse_catalog(r.json(), reseller=reseller)
     except CatalogError:
+        info["last_fetch"] = f"{source} unavailable"
         raise
     except Exception as e:
-        info["last_fetch"] = f"FAIL {datetime.now(IST):%d %b %H:%M:%S} IST ({e})"
-        raise CatalogError(f"catalog fetch failed: {type(e).__name__}: {e}") from e
-    info["last_fetch"] = f"OK {datetime.now(IST):%d %b %H:%M:%S} IST"
+        info["last_fetch"] = f"{source} unavailable ({type(e).__name__})"
+        raise CatalogError(info["last_fetch"]) from None
+    info["last_fetch"] = f"{source} OK {datetime.now(IST):%d %b %H:%M:%S} IST"
     info["catalog_at"] = time.monotonic()
     panel_state.catalog = products
     return products
 
 
-async def catalog_cached(max_age=60):
-    if panel_state.catalog and time.monotonic() - info["catalog_at"] < max_age:
+async def catalog_cached(settings, max_age=60):
+    if (panel_state.catalog and panel_state.catalog[0].get("reseller", False) == reseller_mode(settings)
+            and time.monotonic() - info["catalog_at"] < max_age):
         return panel_state.catalog
-    return await fetch_products()
+    return await fetch_products(settings)
 
 
 # ---------- entities / premium ----------
@@ -412,7 +427,7 @@ async def _post_cycle(force, settings=None):
         await fetch_auto_emoji_slots()
         settings = await load_settings()
     message_id = await run_cycle(
-        settings, fetch_products, GroupSender(settings), alert,
+        settings, lambda: fetch_products(settings), GroupSender(settings), alert,
         save_state=lambda last: save_settings({"last_posted": last}),
         force=force, save_patch=save_settings)
     if message_id:
@@ -485,10 +500,10 @@ async def build_screen(name, settings, page=0, slot="", key=""):
         return panel_mod.footer_screen(settings)
     if name == "products":
         return panel_mod.products_screen(
-            await catalog_cached(), settings, panel_state, page)
+            await catalog_cached(settings), settings, panel_state, page)
     if name == "selected":
         try:
-            by_key = {p["key"]: p for p in await catalog_cached()}
+            by_key = {p["key"]: p for p in await catalog_cached(settings)}
         except CatalogError:
             by_key = {}
         return panel_mod.selected_screen(settings, panel_state, page, by_key)
@@ -507,7 +522,7 @@ async def build_screen(name, settings, page=0, slot="", key=""):
     if name == "status":
         try:
             items, _m, _h = select_products(
-                await catalog_cached(), settings.get("selected"))
+                await catalog_cached(settings), settings.get("selected"))
             info["logo_sources"] = logo_counts_text(logo_source_counts(
                 with_logos(items, settings), manual_logos(settings, items),
                 settings.get("auto_logos", True) is not False))
@@ -548,7 +563,7 @@ async def send_preview(chat_id, test=False):
         await fetch_auto_emoji_slots()
         settings = await load_settings()
     try:
-        plan = build_plan(settings, await fetch_products())
+        plan = build_plan(settings, await fetch_products(settings))
         info["logo_sources"] = logo_counts_text(plan.logo_counts)
     except Exception as e:
         await control_bot.send_message(chat_id, f"❌ Preview unavailable: {e}")
@@ -682,7 +697,7 @@ async def on_design(event, data):
         await event.answer(f"Preview · {draft.label}\n{hint}")
     try:
         # A fresh catalog on open and Apply. Nearby style taps can reuse it.
-        products = await fetch_products() if applying or not code else await catalog_cached()
+        products = await fetch_products(settings) if applying or not code else await catalog_cached(settings)
         plan = build_plan({**settings, **draft.patch(settings)}, products)
     except (SkipCycle, CatalogError) as error:
         plan = None
@@ -696,6 +711,10 @@ async def on_design(event, data):
 
     rows = panel_mod.design_buttons(draft, active, valid=bool(plan), words=words)
     text = plan.text if plan else f"🎨 {draft.label}\n\n{reason}"
+    await edit_private_preview(event, plan, text, rows)
+
+
+async def edit_private_preview(event, plan, text, rows):
     buttons = _buttons(panel_mod.Screen(text, rows))
     premium = bool(plan) and await user_is_premium()
     for custom in ([True, False] if premium else [False]):
@@ -710,6 +729,51 @@ async def on_design(event, data):
             # The control bot may lack permission for a custom emoji.
             if not custom:
                 raise
+
+
+async def on_reseller(event, data):
+    """Preview a live reseller list before switching the regular catalog."""
+    if event.chat_id != ADMIN_ID:
+        await event.answer("Open the private control panel.", alert=True)
+        return
+    settings = await load_settings()
+    slots = display_slots(settings)
+    slots["_reseller"] = data != "reseller_off"
+    if data == "reseller_off":
+        await save_settings({"emoji_slots": slots})
+        await event.answer("Retail pricing restored.")
+        return await show_screen(event.chat_id, "home", edit_id=event.message_id)
+
+    draft = {**settings, "emoji_slots": slots}
+    try:
+        products = await fetch_products(draft)
+    except CatalogError as exc:
+        await event.answer(str(exc)[:190], alert=True)
+        return
+    if data == "reseller_enable":
+        await save_settings({"emoji_slots": slots})
+        notice = "Reseller API enabled."
+        if not show_prices(draft):
+            notice += " Turn Prices ON to display amounts."
+        await event.answer(notice)
+        return await show_screen(event.chat_id, "home", edit_id=event.message_id)
+
+    try:
+        plan = build_plan(draft, products)
+    except SkipCycle:
+        plan = None
+    text = plan.text if plan else (
+        f"🤝 Sell for Resellers\n{len(products)} API products. No list to preview yet. "
+        "Enable this catalog and open Select products to choose items.")
+    hint = "Private preview. Only API-listed items will be posted."
+    if plan and plan.missing:
+        hint += f" {len(plan.missing)} selected items unavailable."
+    if not show_prices(draft):
+        hint += " Prices are hidden."
+    await event.answer(hint, alert=not show_prices(draft) or bool(plan and plan.missing))
+    rows = [[("✅ Enable reseller mode", "reseller_enable")],
+            [("⬅️ Back without saving", "home")]]
+    await edit_private_preview(event, plan, text, rows)
 
 
 async def on_panel_callback(event):
@@ -736,6 +800,8 @@ async def on_panel_callback(event):
         _muse_pending.clear()
     if data in ("design", "words") or data.startswith(("design:", "words:", "apply_design:")):
         return await on_design(event, data)
+    if data in ("reseller_preview", "reseller_enable", "reseller_off"):
+        return await on_reseller(event, data)
     settings = await load_settings()
     transition = apply_callback(data, settings, panel_state)
     if transition.patch:
@@ -842,19 +908,25 @@ async def on_panel_message(event):
 
 # ---------- Saved Messages backup commands (user client) ----------
 
-async def saved_list(message, *, no_price=False):
+async def saved_list(message, *, no_price=False, reseller=False):
     """Turn the owner's plain /list message into a manually shareable list."""
     if message.fwd_from or message.media:
         return
     try:
         settings = await load_settings()
-        if no_price:
+        if no_price or reseller:
             slots = display_slots(settings)
-            slots["_show_prices"] = False
+            if no_price:
+                slots["_show_prices"] = False
+            if reseller:
+                slots["_reseller"] = True
             settings = {**settings, "emoji_slots": slots}
-        plan = build_plan(settings, await fetch_products())
+        plan = build_plan(settings, await fetch_products(settings))
     except SkipCycle as exc:
         await message.edit(f"❌ {exc}", parse_mode=None, link_preview=False)
+        return
+    except CatalogError as exc:
+        await message.edit(f"❌ Live list unavailable. {exc}", parse_mode=None, link_preview=False)
         return
     except Exception as exc:
         log.warning("Saved list unavailable (%s)", type(exc).__name__)
@@ -881,9 +953,10 @@ async def on_saved_command(event):
     parts = text.split(maxsplit=1)
     cmd = parts[0].lower()
     arg = parts[1].strip() if len(parts) > 1 else ""
-    if cmd == "/list" and arg.lower() in ("", "noprice"):
+    if cmd == "/list" and arg.lower() in ("", "noprice", "reseller"):
         try:
-            await saved_list(event.message, no_price=bool(arg))
+            await saved_list(event.message, no_price=arg.lower() == "noprice",
+                             reseller=arg.lower() == "reseller")
         except FloodWaitError as exc:
             log.warning("Saved list edit FloodWait %ss", exc.seconds)
             if control_bot is not None and ADMIN_ID:
@@ -909,7 +982,7 @@ async def on_saved_command(event):
             await event.reply(await post_now())
         elif cmd in ("/preview", "/test", "/catalog"):
             settings = await load_settings()
-            plan = build_plan(settings, await fetch_products())
+            plan = build_plan(settings, await fetch_products(settings))
             await event.reply("👁 Group preview without buttons or links")
             await send_plan(user_client, "me", plan)
         elif cmd == "/status":
@@ -952,6 +1025,7 @@ async def on_saved_command(event):
                 "Open /panel in the control bot.\n"
                 "/list — create a live list for forwarding.\n"
                 "/list noprice — hide prices for this copy only.\n"
+                "/list reseller — use the reseller catalog for this copy.\n"
                 "Saved Messages backup: /on /off /postnow "
                 "/preview /test /status /resume (clear a manual pause)\n"
                 "/setemoji <slot> <premium emoji>\n"

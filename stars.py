@@ -189,7 +189,7 @@ class StarsPanel:
     async def plan(self, settings, premium):
         if safety_status(settings)[0]:
             raise StopPost("Safety pause active hai. Koi paid post nahi bheji.")
-        plan = build_plan(settings, await self.fetch())
+        plan = build_plan(settings, await self.fetch(settings))
         # Hidden prices and inventory still matter when approving a paid post.
         products = tuple((row["key"], row["usd"], row["stock"]) for row in plan.items)
         return plan.text, tuple(self.entities(plan.entities, premium)), products

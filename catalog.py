@@ -6,8 +6,8 @@ here is unit-testable with a mock catalog.
 Catalog JSON (store website public endpoint):
     {"ok": true, "products": [{"key", "name", "category", "desc",
                                "usd", "stock", ...}, ...]}
-``usd`` is the final sell price (supplier cost + markup), so the userbot
-never needs store database or wallet access to show the real bot price.
+Retail uses the website's usd field. Reseller mode uses only the final
+price_usd from the authenticated products endpoint, with stock from that feed.
 """
 
 import re
@@ -26,7 +26,7 @@ def strip_urls(text):
     return " ".join(_URL_RE.sub("", str(text or "")).split())
 
 
-def parse_catalog(data):
+def parse_catalog(data, *, reseller=False):
     if not isinstance(data, dict) or data.get("ok") is not True:
         raise CatalogError("catalog response ok != true")
     raw_products = data.get("products")
@@ -40,7 +40,9 @@ def parse_catalog(data):
         if not key:
             continue
         try:
-            price = Decimal(str(raw.get("usd")))
+            price = Decimal(str(raw.get("price_usd" if reseller else "usd")))
+            if not price.is_finite() or price < 0:
+                continue
         except (InvalidOperation, ValueError):
             continue
         try:
@@ -63,6 +65,7 @@ def parse_catalog(data):
             "category": strip_urls(raw.get("category") or "Other") or "Other",
             "desc": strip_urls(raw.get("desc") or ""),
             "usd": price,
+            "reseller": reseller,
             "stock": max(stock, 0),
             "brand": str(raw.get("brand") or "").strip(),
             "brand_emoji_id": brand_emoji_id,
