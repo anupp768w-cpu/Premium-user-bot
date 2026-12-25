@@ -57,13 +57,13 @@ class CatalogStyles(unittest.IsolatedAsyncioTestCase):
         self.check_hidden(hidden)
         self.assertNotIn("$", hidden.text)
         self.toggle("prices")
-        self.assertIn(("💵 USDT: OFF · $ 1.9", "toggle_usdt"),
+        self.assertIn(("💵 USDT: OFF · $1.90", "toggle_usdt"),
                       sum(home_screen(self.settings).buttons, []))
-        self.assertIn("Price format: $ 1.9", status_screen(self.settings, {}).text)
+        self.assertIn("Price format: $1.90", status_screen(self.settings, {}).text)
         state = PanelState()
         for screen in (products_screen(self.items, self.settings, state),
                        selected_screen(self.settings, state, 0, {p["key"]: p for p in self.items})):
-            self.assertIn("$ 10.99", str(screen.buttons))
+            self.assertIn("$10.99", str(screen.buttons))
             self.assertNotIn("USDT", str(screen.buttons))
         self.toggle("usdt")
         self.assertEqual(build_plan(self.settings, self.items), original)
@@ -73,11 +73,13 @@ class CatalogStyles(unittest.IsolatedAsyncioTestCase):
         settings["emoji_slots"]["_show_usdt"] = False
         self.assertIn("USDT: ON", str(home_screen(merge_settings({})).buttons))
 
-    def test_compact_dollars_keep_significant_digits(self):
-        for value, expected in [("0.00", "0"), ("10.00", "10"), ("1.90", "1.9"),
-                                ("0.017640", "0.01764"), ("1E-6", "0.000001")]:
-            self.assertEqual(price_label(value, usdt=False), "$ " + expected)
-        self.assertEqual(price_label("1.9"), "1.90 USDT")
+    def test_prices_have_two_decimal_places_and_round_half_up(self):
+        for value, expected in [("0", "0.00"), ("10", "10.00"), ("1.2", "1.20"),
+                                ("2.6628", "2.66"), ("0.7056", "0.71"), ("0.01764", "0.02"),
+                                ("1.045", "1.05"), ("9.995", "10.00"), ("1E-6", "0.00")]:
+            with self.subTest(value=value):
+                self.assertEqual(price_label(value, usdt=False), "$" + expected)
+                self.assertEqual(price_label(value), expected + " USDT")
 
     def test_dollar_templates_intros_and_ledger_entities(self):
         self.toggle("usdt")
@@ -86,8 +88,8 @@ class CatalogStyles(unittest.IsolatedAsyncioTestCase):
                 self.settings.update(Design(template, "press", layout).patch(self.settings))
                 plan = build_plan(self.settings, self.items)
                 self.assertNotIn("USDT", plan.text)
-                self.assertIn("$ 5.05", plan.text)
-                self.assertEqual(plan.text.count("$ 10.99"), 2 if template in ("price", "spotlight") else 1)
+                self.assertIn("$5.05", plan.text)
+                self.assertEqual(plan.text.count("$10.99"), 2 if template in ("price", "spotlight") else 1)
                 if template == "ledger":
                     amounts = [utf16_slice(plan.text, e["offset"], e["length"])
                                for e in plan.entities if e["type"] == "code"]

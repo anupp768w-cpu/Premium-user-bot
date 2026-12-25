@@ -79,7 +79,7 @@ class ResellerTests(unittest.IsolatedAsyncioTestCase):
         text = self.control.edit_message.await_args.args[2]
         self.assertIn("Sell for Resellers", text)
         self.assertIn("Start with Music at 5.11 USDT", text)
-        self.assertIn("8.875123 USDT", text)
+        self.assertIn("8.88 USDT", text)
         self.assertIn("4 left", text)
         self.assertNotIn("10.00 USDT", text)
         await self.tap("reseller_enable")
@@ -110,7 +110,7 @@ class ResellerTests(unittest.IsolatedAsyncioTestCase):
         message = SimpleNamespace(fwd_from=None, media=None, edit=AsyncMock())
         event = SimpleNamespace(raw_text="/list reseller", message=message)
         await bot.on_saved_command(event)
-        self.assertIn("8.875123 USDT", message.edit.await_args.args[0])
+        self.assertIn("8.88 USDT", message.edit.await_args.args[0])
         self.settings["emoji_slots"]["_show_prices"] = False
         await bot.on_saved_command(event)
         text = message.edit.await_args.args[0]
@@ -151,8 +151,8 @@ class ResellerTests(unittest.IsolatedAsyncioTestCase):
         await self.tap("toggle_usdt")
         await self.tap("reseller_preview")
         preview = self.control.edit_message.await_args.args[2]
-        self.assertIn("Start with Music at $ 5.11", preview)
-        self.assertIn("$ 8.875123", preview)
+        self.assertIn("Start with Music at $5.11", preview)
+        self.assertIn("$8.88", preview)
         self.assertNotIn("USDT", preview)
         await self.tap("reseller_enable")
         sender = AsyncMock()
@@ -160,7 +160,9 @@ class ResellerTests(unittest.IsolatedAsyncioTestCase):
         with (patch.object(bot, "GroupSender", return_value=sender),
               patch.object(bot, "fetch_auto_emoji_slots", AsyncMock())):
             self.assertEqual(await bot.do_cycle(), 22)
-        self.assertEqual(sender.send.await_args.args[0].text, preview)
+        plan = sender.send.await_args.args[0]
+        self.assertEqual(plan.text, preview)
+        self.assertEqual(str(plan.items[0]["usd"]), "8.875123")
 
     async def test_scheduler_uses_live_reseller_price(self):
         sender = AsyncMock()
@@ -169,4 +171,4 @@ class ResellerTests(unittest.IsolatedAsyncioTestCase):
               patch.object(bot, "GroupSender", return_value=sender),
               patch.object(bot, "fetch_auto_emoji_slots", AsyncMock())):
             self.assertEqual(await bot.do_cycle(), 22)
-        self.assertIn("8.875123 USDT", sender.send.await_args.args[0].text)
+        self.assertIn("8.88 USDT", sender.send.await_args.args[0].text)

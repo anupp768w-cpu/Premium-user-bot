@@ -80,9 +80,10 @@ identifies these posts. Check custom text for any manually typed retail rates.
 ## ✍️ English message text
 
 **Choose a price format** with `/panel` → **💵 USDT**. ON keeps `1.90 USDT`
-(the default). OFF shows `$ 1.9`. The button saves your choice for retail and
-reseller lists, including Saved Messages. Only the display changes. The bot
-does no currency conversion and keeps all significant decimal places.
+(the default). OFF shows `$1.90`. Both formats display exactly two decimal
+places, rounding half cents up. For example, `0.7056` appears as `$0.71`.
+The choice applies to retail and reseller lists, including Saved Messages.
+The original API prices stay unchanged for comparisons and approvals.
 
 **Hide prices for every post** with `/panel` → **💰 Prices** → **OFF**.
 Use **Preview** to check the catalog. **💳 Payments** separately controls
@@ -162,7 +163,7 @@ aur naya confirmation chahiye. Existing settings aur SQL schema same rahenge.
 ```
 🔥 𝗖𝗨𝗣𝗣𝗢𝗡𝗦 𝗦𝗧𝗢𝗥𝗘 🔥
 ──────────────────
-🤖 ChatGPT Plus 1M — 1.615 USDT
+🤖 ChatGPT Plus 1M — 1.62 USDT
 
 ✂️ CapCut Pro 30D — 3.00 USDT
 

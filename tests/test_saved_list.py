@@ -77,7 +77,7 @@ class SavedListTests(unittest.IsolatedAsyncioTestCase):
         self.settings["emoji_slots"]["_show_usdt"] = False
         await bot.on_saved_command(self.event)
         text = self.message.edit.await_args.args[0]
-        self.assertIn("$ 2.85", text)
+        self.assertIn("$2.85", text)
         self.assertNotIn("USDT", text)
         self.event.raw_text = "/list noprice"
         await bot.on_saved_command(self.event)

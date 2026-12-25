@@ -198,7 +198,7 @@ class LogoSyncTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(plan.logo_counts, {"pack": 2})
         self.assertEqual([e["document_id"] for e in plan.entities if e["type"] == "custom_emoji"][:2],
                          [int(saved[k]["id"]) for k in ("capcut", "hma")])
-        self.assertIn("1.045 USDT", plan.text)
+        self.assertIn("1.05 USDT", plan.text)
 
     def test_bundled_artwork(self):
         images = pack_images(PACK_EMOJIS)

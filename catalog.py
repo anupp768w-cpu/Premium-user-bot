@@ -11,7 +11,7 @@ price_usd from the authenticated products endpoint, with stock from that feed.
 """
 
 import re
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP, localcontext
 
 LOW_STOCK_AT = 5
 _URL_RE = re.compile(r"(?:https?://|www\.|t\.me/)\S+", re.IGNORECASE)
@@ -75,21 +75,18 @@ def parse_catalog(data, *, reseller=False):
     return products
 
 
-def format_price(value, *, compact=False):
-    """Keep every significant decimal digit without rounding the source price."""
+def format_price(value):
+    """Round only the display amount to two places, with half cents rounded up."""
     price = Decimal(str(value))
-    whole, _, fraction = format(price, "f").partition(".") if price else ("0", "", "")
-    fraction = fraction.rstrip("0")
-    if not compact:
-        fraction = fraction.ljust(2, "0")
-    return f"{whole}.{fraction}" if fraction else whole
+    with localcontext() as context:
+        context.rounding = ROUND_HALF_UP
+        return format(price if price else Decimal(0), ".2f")
 
 
 def price_parts(value, *, usdt=True):
     """Separate the currency so the ledger can style just the number."""
-    if usdt:
-        return "", format_price(value), " USDT"
-    return "$ ", format_price(value, compact=True), ""
+    amount = format_price(value)
+    return ("", amount, " USDT") if usdt else ("$", amount, "")
 
 
 def price_label(value, *, usdt=True):

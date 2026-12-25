@@ -42,7 +42,7 @@ class WordingTests(unittest.IsolatedAsyncioTestCase):
                 self.assertIn("CapCut Pro for 2.85 USDT", intro)
             if key == "price":
                 self.assertIn("HMA 30D", intro)
-                self.assertIn("1.045 USDT", intro)
+                self.assertIn("1.05 USDT", intro)
             intros.add(intro)
             lists.add(products)
         self.assertEqual(len(intros), 9)
