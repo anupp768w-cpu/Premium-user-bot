@@ -24,7 +24,8 @@ def rows():
 def setup():
     return merge_settings({
         "selected": ["a", "b", "c", {"key": "d", "always": True}],
-        "emoji_slots": {"_brand_pack": {"claude": {"id": "1234567890123456789", "fallback": "🟠"}},
+        "emoji_slots": {"_include_sold_out": False,
+                        "_brand_pack": {"claude": {"id": "1234567890123456789", "fallback": "🟠"}},
                         "price": {"id": "163", "fallback": "💎"}},
     })
 

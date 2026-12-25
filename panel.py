@@ -18,7 +18,8 @@ from datetime import datetime, timedelta, timezone
 from catalog import format_price, normalise_selection, stock_label, strip_urls, toggle_always, toggle_selection
 from autoemoji import SLOT_MATCH
 from design import Design, STYLES, TEMPLATES, WORDING
-from logos import (BRANDS, PAYMENTS, LAYOUTS, display_names, display_slots, layout_mode, reseller_mode,
+from logos import (BRANDS, PAYMENTS, LAYOUTS, display_names, display_slots, include_sold_out,
+                   layout_mode, reseller_mode,
                    show_payments, show_prices, show_stock)
 from core import (MIN_INTERVAL, cleared_safety, legacy_flood_wait, post_delay,
                   recovery_interval, safety_status)
@@ -237,20 +238,22 @@ def selected_screen(settings, state, page=0, catalog_by_key=None):
                       [[("🛍 Products", "products:0")], _back()])
     pages = max(1, (len(entries) + PAGE_SIZE - 1) // PAGE_SIZE)
     page = min(max(page, 0), pages - 1)
-    buttons = []
+    show_all = include_sold_out(settings)
+    buttons = [[("✅ Show all" if show_all else "Show all", f"soldout:all:{page}"),
+                ("Per item" if show_all else "✅ Per item", f"soldout:item:{page}")]]
     for entry in entries[page * PAGE_SIZE:(page + 1) * PAGE_SIZE]:
         key = entry["key"]
         product = (catalog_by_key or {}).get(key)
         name = (display_names(settings).get(key) or (product["name"] if product else key))[:30]
-        live = (f"{format_price(product['usd'])} USDT · {stock_label(product['stock'])}"
-                if product else "catalog me nahi")
+        live = (f"{stock_label(product['stock'])} · {format_price(product['usd'])} USDT"
+                if product else "Missing from feed" if catalog_by_key is not None else "Feed offline")
         token = state.key_token(key)
         buttons.append([(f"✏️ {name} — {live}", f"edititem:{token}")])
-        buttons.append([
-            (f"{'✅' if entry['always'] else '⬜'} Sold out bhi dikhe",
-             f"always:{token}:{page}"),
-            ("❌ Hatao", f"toggle:{token}:{page}:selected"),
-        ])
+        actions = [("❌ Remove", f"toggle:{token}:{page}:selected")]
+        if not show_all:
+            actions.insert(0, (f"{'✅' if entry['always'] else '⬜'} Show if sold out",
+                               f"always:{token}:{page}"))
+        buttons.append(actions)
     nav = []
     if page > 0:
         nav.append(("⬅️ Prev", f"selected:{page - 1}"))
@@ -258,10 +261,11 @@ def selected_screen(settings, state, page=0, catalog_by_key=None):
     if page < pages - 1:
         nav.append(("Next ➡️", f"selected:{page + 1}"))
     buttons += [nav, _back()]
+    hint = ("Every selected item in the feed stays listed, including sold-out items."
+            if show_all else "Check Show if sold out to keep an item listed at zero stock.")
     return Screen(
-        f"📌 {'Reseller API' if reseller_mode(settings) else 'Retail'} · Tap to rename or reorder\n"
-        "Sold out bhi dikhe ON = stock 0 par bhi list me rahega;\n"
-        "OFF = stock 0 par hide, restock par automatic wapas.", buttons)
+        f"📌 {'Reseller API' if reseller_mode(settings) else 'Retail'} · {len(entries)} selected\n"
+        f"{hint}\nTap a name to rename or reorder.", buttons)
 
 
 def design_buttons(draft, active, valid=True, words=False):
@@ -468,6 +472,7 @@ def status_screen(settings, info, now=None):
         f" · agla: {pick_headline(settings) or '-'}\n"
         f"Group: {settings.get('group_target') or '(set nahi)'}\n"
         f"Selected: {len(selected)} products\n"
+        f"Sold-out items: {'Show all' if include_sold_out(settings) else 'Per item'}\n"
         f"Prices: {'ON' if show_prices(settings) else 'OFF'} · "
         f"Payments: {'ON' if show_payments(settings) else 'OFF'}\n"
         f"Price source: {'Reseller API' if reseller_mode(settings) else 'Retail'}\n"
@@ -613,6 +618,13 @@ def apply_callback(data, settings, state):
         return Transition(screen="products", page=int(data.split(":")[1]))
     if data.startswith("selected:"):
         return Transition(screen="selected", page=int(data.split(":")[1]))
+    if data.startswith(("soldout:all:", "soldout:item:")):
+        _, mode, page = data.split(":")
+        slots = display_slots(settings)
+        slots["_include_sold_out"] = mode == "all"
+        return Transition(patch={"emoji_slots": slots}, screen="selected", page=int(page),
+                          notice="All selected items included" if mode == "all"
+                          else "Using per-item sold-out settings")
     if data.startswith("toggle:"):
         parts = data.split(":")
         key = state.resolve(parts[1])
@@ -625,6 +637,9 @@ def apply_callback(data, settings, state):
                           notice=f"{key} {'selected ✅' if added else 'hataya'}")
     if data.startswith("always:"):
         parts = data.split(":")
+        if include_sold_out(settings):
+            return Transition(screen="selected", page=int(parts[2]),
+                              notice="Choose Per item to change individual settings.")
         key = state.resolve(parts[1])
         if not key:
             return Transition(screen="selected", notice="List purani ho gayi")
@@ -632,7 +647,7 @@ def apply_callback(data, settings, state):
         return Transition(
             patch={"selected": selected}, screen="selected",
             page=int(parts[2]) if len(parts) > 2 else 0,
-            notice=f"{key}: sold out {'bhi dikhega' if always else 'par hide'}")
+            notice="Shown when sold out" if always else "Hidden when sold out")
     if data == "emojis":
         return Transition(screen="emojis")
     if data == "auto_emojis":

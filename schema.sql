@@ -8,8 +8,8 @@ create table if not exists userbot_settings (
   interval_seconds int not null default 30,
   jitter_seconds int not null default 10,
   -- [{"key": "chatgpt_plus", "always": false}, ...] order = list order
-  -- always=false: stock 0 par hide, restock par wapas
-  -- always=true:  stock 0 par bhi Sold out dikhega
+  -- All selected products appear by default. In Per item mode only,
+  -- always=true includes a sold-out product and always=false hides it.
   selected jsonb not null default '[]'::jsonb,
   -- {"header": {"id": "123", "fallback": "🔥"}, ...} manual override
   emoji_slots jsonb not null default '{}'::jsonb,

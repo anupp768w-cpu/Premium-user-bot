@@ -39,7 +39,7 @@ import panel as panel_mod
 from design import Design
 from stars import StarsPanel, check_regular_group
 from logo_pack import PackError, prepare_muse_png, publish_muse_logo, sync_pack
-from logos import PACK_EMOJIS, display_slots, reseller_mode, show_prices, with_logos
+from logos import PACK_EMOJIS, display_slots, include_sold_out, reseller_mode, show_prices, with_logos
 from autoemoji import (
     AUTO_PACKS, SLOT_MATCH, logo_counts_text, logo_source_counts, match_auto_slots,
 )
@@ -102,6 +102,7 @@ _auto_emoji_attempt = {"at": 0.0}
 _premium = {"value": False, "at": 0.0}
 _last_alert = {}
 _logo_lock = asyncio.Lock()
+_panel_settings_lock = asyncio.Lock()
 
 
 # ---------- settings (Supabase) ----------
@@ -505,7 +506,7 @@ async def build_screen(name, settings, page=0, slot="", key=""):
         try:
             by_key = {p["key"]: p for p in await catalog_cached(settings)}
         except CatalogError:
-            by_key = {}
+            by_key = None
         return panel_mod.selected_screen(settings, panel_state, page, by_key)
     if name == "headlines":
         return panel_mod.headlines_screen(settings)
@@ -522,7 +523,8 @@ async def build_screen(name, settings, page=0, slot="", key=""):
     if name == "status":
         try:
             items, _m, _h = select_products(
-                await catalog_cached(settings), settings.get("selected"))
+                await catalog_cached(settings), settings.get("selected"),
+                include_sold_out=include_sold_out(settings))
             info["logo_sources"] = logo_counts_text(logo_source_counts(
                 with_logos(items, settings), manual_logos(settings, items),
                 settings.get("auto_logos", True) is not False))
@@ -573,6 +575,14 @@ async def send_preview(chat_id, test=False):
     # rotating headline hi dikhta hai.
     intro = "🧪 Send Test" if test else "👁 Preview"
     intro += f" · {logo_counts_text(plan.logo_counts)}"
+    selected = len(plan.items) + len(plan.hidden) + len(plan.missing)
+    sold_out = sum(p["stock"] <= 0 for p in plan.items)
+    intro += f"\nShowing {len(plan.items)}/{selected} selected · {sold_out} sold out"
+    if plan.hidden:
+        intro += f"\nHidden by per-item settings: {len(plan.hidden)}"
+    if plan.missing:
+        source = "reseller API" if reseller_mode(settings) else "retail catalog"
+        intro += f"\nMissing from {source}: {len(plan.missing)}. See Selected for details."
     intro += "\n📌 In Saved Messages, use /list or /list noprice, then tap Forward."
     if plan.headline:
         intro += f"\n🔥 Next headline: {plan.headline}"
@@ -802,11 +812,12 @@ async def on_panel_callback(event):
         return await on_design(event, data)
     if data in ("reseller_preview", "reseller_enable", "reseller_off"):
         return await on_reseller(event, data)
-    settings = await load_settings()
-    transition = apply_callback(data, settings, panel_state)
-    if transition.patch:
-        await save_settings(transition.patch)
+    # Rapid product taps must each read the result of the previous change.
+    async with _panel_settings_lock:
         settings = await load_settings()
+        transition = apply_callback(data, settings, panel_state)
+        if transition.patch:
+            await save_settings(transition.patch)
     await event.answer(transition.notice or None)
     if transition.prompt:
         panel_state.prompt = transition.prompt

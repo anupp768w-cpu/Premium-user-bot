@@ -58,6 +58,11 @@ def show_stock(settings):
     return display_slots(settings).get("_show_stock", True) is not False
 
 
+def include_sold_out(settings):
+    # Existing selections default to visible too, without rewriting their flags.
+    return display_slots(settings).get("_include_sold_out", True) is not False
+
+
 def show_prices(settings):
     return display_slots(settings).get("_show_prices", True) is not False
 

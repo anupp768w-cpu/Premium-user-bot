@@ -4,7 +4,7 @@ bot.py injects: fetch_products(), a sender (send/edit/delete), alert(),
 and save_state(). That keeps the cycle rules unit-testable with mocks:
 
 - fresh catalog every cycle; fetch failure -> skip + alert, never stale
-- only selected products; per-product always/stock-only flags
+- all selected products by default, with optional per-product stock filtering
 - delete previous list after the new one lands (default on)
 - edit-instead option; panel changes apply next cycle (settings re-read)
 """
@@ -15,7 +15,7 @@ import re
 import time
 from dataclasses import dataclass, field
 
-from logos import (PAYMENTS, brand_slug, display_names, display_slots, reseller_mode,
+from logos import (PAYMENTS, brand_slug, display_names, display_slots, include_sold_out, reseller_mode,
                    show_payments, show_prices, show_stock, with_logos)
 from design import Design
 from wording import message_text
@@ -278,17 +278,15 @@ def build_plan(settings, products):
     if not settings.get("selected"):
         raise SkipCycle("Koi product select nahi hai. Panel me Products se "
                         "select karo, phir post hoga.")
-    items, missing, hidden = select_products(products, settings["selected"])
+    items, missing, hidden = select_products(
+        products, settings["selected"], include_sold_out=include_sold_out(settings))
     reseller = reseller_mode(settings)
     if any(item.get("reseller", False) != reseller for item in items):
         raise SkipCycle("The catalog does not match the selected pricing mode. Refresh the list.")
-    if reseller and not items:
-        raise SkipCycle("No selected items are available in the reseller catalog. Check Select products.")
     if not items:
-        raise SkipCycle(
-            "Selected products me se koi list me dikhane layak nahi hai "
-            f"(hidden sold-out: {', '.join(hidden) or '-'}; "
-            f"catalog me nahi mile: {', '.join(missing) or '-'}). Post skip kiya.")
+        source = "reseller API" if reseller else "retail catalog"
+        raise SkipCycle(f"No items to post. Missing from the {source}: {len(missing)}. "
+                        f"Hidden by sold-out settings: {len(hidden)}. Check Selected.")
     footer = footer_parts(
         mode=settings.get("footer_mode") or "bot",
         bot_username=settings.get("bot_username"),

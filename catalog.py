@@ -98,8 +98,7 @@ def stock_label(stock):
 # Selection stored in Supabase as jsonb:
 #   [{"key": "chatgpt_plus", "always": false},
 #    {"key": "spotify_3m", "always": true}]
-# always=False -> in_stock_only (stock 0 par hide, restock par wapas)
-# always=True  -> always_show   (stock 0 par bhi list me, Sold out mark)
+# The saved "always" flags only apply in the optional per-product mode.
 
 def normalise_selection(raw):
     """Any stored shape -> ordered [{"key", "always"}] without duplicates."""
@@ -125,8 +124,8 @@ def normalise_selection(raw):
     return entries
 
 
-def select_products(products, selection):
-    """Selected products in Anup's order, honouring per-product flags.
+def select_products(products, selection, *, include_sold_out=True):
+    """Keep all selected variants in order unless per-product filtering is enabled.
 
     Returns (items, missing_keys, hidden_sold_out_keys).
     """
@@ -136,7 +135,7 @@ def select_products(products, selection):
         product = by_key.get(entry["key"])
         if product is None:
             missing.append(entry["key"])
-        elif product["stock"] <= 0 and not entry["always"]:
+        elif not include_sold_out and product["stock"] <= 0 and not entry["always"]:
             hidden.append(entry["key"])
         else:
             items.append(product)

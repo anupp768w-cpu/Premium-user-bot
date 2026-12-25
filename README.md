@@ -45,7 +45,7 @@ ki zaroorat nahi hai. Updated `requirements.txt` install karo.
 Panel se sab control hota hai: **On/Off, Post Now, Preview, Send Test**
 (exact list tumhare chat me test ke liye), **Status, Interval, Group,
 Products select** (live catalog, tap = select/unselect, pages ke saath),
-**Selected** (per-product "Sold out bhi dikhe" toggle), **Footer**
+**Selected** (Show all or Per item), **Footer**
 (bot username / mera username / link in bio / custom / none),
 **Delete-previous toggle, Edit-instead toggle, Premium emojis + Auto Logos (dono automatic),
 🔥 Headlines (rotating sale headline), ▶️ Resume (safety pause hatao)**.
@@ -82,8 +82,7 @@ identifies these posts. Check custom text for any manually typed retail rates.
 **Hide prices for every post** with `/panel` → **💰 Prices** → **OFF**.
 Use **Preview** to check the catalog. **💳 Payments** separately controls
 the Binance Pay and UPI row. Both switches start ON and save immediately.
-Turn **Show stock** off as well for a names-only list. Sold-out items
-marked for inclusion still show their availability.
+Turn **Show stock** off as well for a names-only list. Selected sold-out items remain labeled **Sold out**.
 
 **Hide prices for one copy** by sending `/list noprice` in Saved Messages.
 This leaves scheduled posts unchanged. The normal `/list` command follows
@@ -169,7 +168,7 @@ Pay via  🟡 Binance Pay  ·  📲 UPI
 ```
 
 Products selected order mein dikhte hain. Classic mein har price bold hai. Is example mein
-**Show stock** OFF hai. Zero stock wale products sirf Always Show par dikhte hain.
+**Show stock** is OFF. Selected items with zero stock still appear as **Sold out**.
 
 **CapCut aur HMA VPN** ke liye purana pack ek baar sync karo. **Product logos**
 par dono ka status alag dikhta hai. “Key Hma Android Pc 20 30 Days” HMA VPN
@@ -230,7 +229,7 @@ post nahi hota — aur panel bot tumhe alert bhejta hai.
 ```
 /panel  →  👥 Group (group set karo)
         →  🛍 Products select (tap karke products chuno)
-        →  📌 Selected (sold-out wala toggle per product)
+        →  📌 Selected (Show all or Per item)
         →  👁 Preview / 🧪 Send Test (exact list pehle khud dekho)
         →  ⏱ Interval (30 sec preset hai)
         →  ▶️ On karo
@@ -274,12 +273,17 @@ post nahi hota — aur panel bot tumhe alert bhejta hai.
 
 ## Stock aur product logos
 
-- **/panel → 📦 Show stock** default ON hai. OFF karne par preview aur
-  agli post mein price ke baad stock count aur low-stock warning hide
-  hote hain. Default footer aur rotating headlines mein bhi stock ka
-  zikr hat jaata hai. Apna custom text aur admin ki inventory list same
-  rehte hain. Zero-stock product ka purana rule chalta hai. Agar uske
-  liye Always Show ON hai toh uspar Sold out dikhega.
+- **Selected → Show all** is the default for existing and new selections.
+  Each selected variant from the active catalog appears in the saved order,
+  even if all of them have zero stock. Each unavailable item is struck through
+  and labeled **Sold out**. The label disappears when stock returns.
+- **Show stock** controls quantities and low-stock warnings independently.
+  **Selected → Per item** restores the saved visibility choices. Check **Show
+  if sold out** for individual items you want to keep listed at zero stock.
+- **Preview** shows how many selected products are included. **Missing from
+  feed** means the product key was absent from the active catalog or had no
+  valid price. These products stay selected but cannot be priced or posted
+  until the feed supplies them. Reseller posts use only the reseller feed.
 - **/panel → 🏷 Product logos → Create / sync public pack** sirf tab
   confirm karo jab in logos ko use karne ki permission ho. Telegram
   admin account ke naam se ek shareable custom emoji pack banega.
