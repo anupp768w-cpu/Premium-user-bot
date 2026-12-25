@@ -8,7 +8,7 @@ from unittest.mock import AsyncMock
 from catalog import parse_catalog
 from core import build_plan, merge_settings, run_cycle
 from design import Design, STYLES, TEMPLATES, WORDING
-from logos import LAYOUTS, show_payments, show_prices
+from logos import LAYOUTS, show_payments, show_prices, show_stock
 from panel import PanelState, apply_callback, home_screen, status_screen
 from render import utf16_len, utf16_slice
 from wording import EXTRA_MESSAGES
@@ -36,7 +36,8 @@ class CatalogStyles(unittest.IsolatedAsyncioTestCase):
         text = unicodedata.normalize("NFKC", plan.text)
         self.assertNotRegex(text.lower(), r"10\.99|5\.05|usdt|price")
         self.assertIn("Music 30 days", text)
-        self.assertIn("Sold out", text)
+        self.assertIn("Video", text)
+        self.assertEqual("Sold out" in text, show_stock(self.settings))
         if self.settings["footer_mode"] == "bot":
             self.assertIn("@TheCupponsStoreBot", text)
         for entity in plan.entities:

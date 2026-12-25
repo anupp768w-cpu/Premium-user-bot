@@ -105,21 +105,24 @@ def message_pool(design, *, prices=True):
     return [get(key)]
 
 
-def message_text(design, index, items, names, *, prices=True):
+def message_text(design, index, items, names, *, prices=True, show_stock=True):
     pool = message_pool(design, prices=prices)
     if not pool:
         return "", ""
     message = pool[index % len(pool)]
     available = [item for item in items if item["stock"] > 0]
     if not available:
+        if not show_stock:
+            return "Browse the plans below and contact the store for details.", "View the store at"
         return "These products are currently sold out. Check back for updates.", "View the store at"
 
     def name(item):
         return strip_urls(names.get(item["key"])) or strip_urls(item["name"]) or item["key"]
 
     first = available[0]
+    count = len(available) if show_stock else len(items)
     fields = dict(first=name(first),
-                  selection="one product" if len(available) == 1 else f"{len(available)} products")
+                  selection="one product" if count == 1 else f"{count} products")
     if prices:
         cheapest = min(available, key=lambda item: Decimal(str(item["usd"])))
         fields.update(price=format_price(first["usd"]), cheapest=name(cheapest),

@@ -82,7 +82,7 @@ identifies these posts. Check custom text for any manually typed retail rates.
 **Hide prices for every post** with `/panel` → **💰 Prices** → **OFF**.
 Use **Preview** to check the catalog. **💳 Payments** separately controls
 the Binance Pay and UPI row. Both switches start ON and save immediately.
-Turn **Show stock** off as well for a names-only list. Selected sold-out items remain labeled **Sold out**.
+Turn **Show stock** off as well for a names-only list.
 
 **Hide prices for one copy** by sending `/list noprice` in Saved Messages.
 This leaves scheduled posts unchanged. The normal `/list` command follows
@@ -161,14 +161,14 @@ aur naya confirmation chahiye. Existing settings aur SQL schema same rahenge.
 
 ✂️ CapCut Pro 30D — 3.00 USDT
 
-🎵 Spotify 3 Months — 0.50 USDT · ❌ Sold out
+🎵 Spotify 3 Months — 0.50 USDT
 ──────────────────
 Pay via  🟡 Binance Pay  ·  📲 UPI
 🛒 Order via @TheCupponsStoreBot
 ```
 
-Products selected order mein dikhte hain. Classic mein har price bold hai. Is example mein
-**Show stock** is OFF. Selected items with zero stock still appear as **Sold out**.
+Products appear in the selected order. Classic uses bold prices. In this example,
+**Show stock** is OFF, so all selected items use the same formatting regardless of stock.
 
 **CapCut aur HMA VPN** ke liye purana pack ek baar sync karo. **Product logos**
 par dono ka status alag dikhta hai. “Key Hma Android Pc 20 30 Days” HMA VPN
@@ -275,10 +275,10 @@ post nahi hota — aur panel bot tumhe alert bhejta hai.
 
 - **Selected → Show all** is the default for existing and new selections.
   Each selected variant from the active catalog appears in the saved order,
-  even if all of them have zero stock. Each unavailable item is struck through
-  and labeled **Sold out**. The label disappears when stock returns.
-- **Show stock** controls quantities and low-stock warnings independently.
-  **Selected → Per item** restores the saved visibility choices. Check **Show
+  even if all of them have zero stock.
+- **Show stock** controls quantities, low-stock warnings, strikethrough and the
+  **Sold out** label. Turn it off to hide all stock indicators in previews and posts.
+- **Selected → Per item** restores the saved visibility choices. Check **Show
   if sold out** for individual items you want to keep listed at zero stock.
 - **Preview** shows how many selected products are included. **Missing from
   feed** means the product key was absent from the active catalog or had no

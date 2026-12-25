@@ -32,7 +32,26 @@ class SoldOutTests(unittest.IsolatedAsyncioTestCase):
             for term in ("1m", "3m", "6m")
         ]}
 
+    def test_hidden_stock_cards_look_identical_at_zero_stock(self):
+        for reseller in (False, True):
+            for prices in (False, True):
+                with self.subTest(reseller=reseller, prices=prices):
+                    self.settings["emoji_slots"].update(
+                        _reseller=reseller, _show_prices=prices,
+                        sold_out={"id": "12345", "fallback": "❌"})
+                    products = parse_catalog(self.raw, reseller=reseller)
+                    empty = build_plan(self.settings, products)
+                    full = build_plan(self.settings, [dict(p, stock=8) for p in products])
+                    self.assertEqual([p["key"] for p in empty.items], self.keys)
+                    self.assertEqual([p["stock"] for p in empty.items], [0, 0, 0])
+                    self.assertEqual(empty.text.count("ChatGPT"), 3)
+                    self.assertNotIn("sold out", empty.text.lower())
+                    self.assertNotIn("❌", empty.text)
+                    self.assertEqual(empty.text, full.text)
+                    self.assertEqual(empty.entities, full.entities)
+
     async def test_automatic_post_with_every_selected_item_sold_out(self):
+        self.settings["emoji_slots"]["_show_stock"] = True
         for reseller in (False, True):
             self.settings["emoji_slots"]["_reseller"] = reseller
             products = parse_catalog(self.raw, reseller=reseller)
@@ -61,7 +80,8 @@ class SoldOutTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(build_plan(self.settings, products).hidden, self.keys[1:])
         tap("soldout:all:0")
         plan = build_plan(self.settings, products)
-        self.assertEqual(plan.text.count("Sold out"), 3)
+        self.assertEqual(plan.text.count("ChatGPT"), 3)
+        self.assertNotIn("Sold out", plan.text)
         self.assertNotIn("USDT", plan.text)
         tap("soldout:item:0")
         self.assertEqual(build_plan(self.settings, products).hidden, self.keys[1:])
@@ -74,6 +94,12 @@ class SoldOutTests(unittest.IsolatedAsyncioTestCase):
                             fetch_products=AsyncMock(return_value=products),
                             fetch_auto_emoji_slots=AsyncMock(), info={},
                             send_plan=AsyncMock(), control_bot=control):
+            await bot.send_preview(123)
+            summary = control.send_message.await_args.args[1]
+            self.assertIn("Showing 2/3 selected", summary)
+            self.assertNotIn("sold out", summary.lower())
+            self.assertIn("Missing from reseller API: 1", summary)
+            self.settings["emoji_slots"]["_show_stock"] = True
             await bot.send_preview(123)
         summary = control.send_message.await_args.args[1]
         self.assertIn("Showing 2/3 selected · 2 sold out", summary)

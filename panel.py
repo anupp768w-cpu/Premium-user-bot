@@ -562,7 +562,7 @@ def apply_callback(data, settings, state):
         slots = display_slots(settings)
         slots["_show_stock"] = visible = not show_stock(settings)
         return Transition(patch={"emoji_slots": slots}, screen="home",
-                          notice="Stock visible" if visible else "Stock hidden · Sold out visible")
+                          notice="Stock visible" if visible else "Stock labels hidden")
     if data in ("toggle_prices", "toggle_payments"):
         slots = display_slots(settings)
         if data == "toggle_prices":

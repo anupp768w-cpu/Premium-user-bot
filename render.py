@@ -434,7 +434,7 @@ def render_list(items, footer=None, emoji_slots=None, brand_emojis=None,
             b.add(branch + "─  ")
         _logo(b, item, slots, brands, auto_logos)
         b.add(" ").add(name, bold=card or template in ("mini", "ledger"),
-                       italic=template == "collection", strike=sold_out)
+                       italic=template == "collection", strike=show_stock and sold_out)
         if show_prices and template != "price":
             separator = {"mini": "  ·  ", "ledger": "   /   ", "outline": "  ·  ",
                          "collection": "   →   "}.get(template, " — ")
@@ -447,7 +447,7 @@ def render_list(items, footer=None, emoji_slots=None, brand_emojis=None,
                 b.add(amount, code=True).add(" USDT")
             else:
                 b.add(price, bold=template != "mini", italic=template == "mini")
-        if show_stock or sold_out:
+        if show_stock:
             _stock(b, item, slots, sold_out, stacked=not show_prices and layout == "stacked")
         if card:
             b.quote_from(start, first_entity)

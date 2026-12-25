@@ -55,11 +55,11 @@ class DesignTests(unittest.TestCase):
                 # A featured product may also be named in the introduction.
                 # Verify each row exactly once in the list itself.
                 self.assertEqual(plan.text.count("🌙 Store picks"), 1)
-                intro, _ = message_text(design, 0, plan.items, {"muse": "MUSE 4B"})
+                intro, _ = message_text(design, 0, plan.items, {"muse": "MUSE 4B"}, show_stock=False)
                 self.assertTrue(intro)
                 self.assertEqual(plan.text.count(intro), 1)
                 text = plan.text.split(intro, 1)[1]
-                for item in ("Sold out", "Binance Pay", "UPI", "0.57 USDT",
+                for item in ("Apple Music", "Binance Pay", "UPI", "0.57 USDT",
                              "@TheCupponsStoreBot", "MUSE 4B"):
                     self.assertEqual(text.count(item), 1)
                 self.assertLess(text.index("Apple Music"), text.index("MUSE 4B"))
@@ -79,7 +79,8 @@ class DesignTests(unittest.TestCase):
                     slices.append((type(entity), value))
                 self.assertIn((types.MessageEntityCustomEmoji, "🟣"), slices)
                 self.assertIn((types.MessageEntityCustomEmoji, "📲"), slices)
-                self.assertIn((types.MessageEntityStrike, "Apple Music"), slices)
+                self.assertNotIn("Sold out", text)
+                self.assertFalse(any(t is types.MessageEntityStrike for t, _ in slices))
                 self.assertIn((types.MessageEntityMention, "@TheCupponsStoreBot"), slices)
                 quotes = [v for t, v in slices if t is types.MessageEntityBlockquote]
                 if design.style == "studio":
@@ -102,9 +103,12 @@ class DesignTests(unittest.TestCase):
                     self.assertIn("├─", text)
                     self.assertIn("└─", text)
                 current["emoji_slots"]["_show_stock"] = True
-                on = build_plan(current, products).text
-                self.assertIn("4 left", on)
-                self.assertIn("7 in stock", on)
+                on = build_plan(current, products)
+                self.assertIn("4 left", on.text)
+                self.assertIn("7 in stock", on.text)
+                self.assertEqual(on.text.count("Sold out"), 1)
+                self.assertEqual([utf16_slice(on.text, e["offset"], e["length"])
+                                  for e in on.entities if e["type"] == "strike"], ["Apple Music"])
                 buttons = design_buttons(design, Design())
                 callbacks = {data for row in buttons for _, data in row}
                 for key in TEMPLATES:

@@ -39,7 +39,7 @@ import panel as panel_mod
 from design import Design
 from stars import StarsPanel, check_regular_group
 from logo_pack import PackError, prepare_muse_png, publish_muse_logo, sync_pack
-from logos import PACK_EMOJIS, display_slots, include_sold_out, reseller_mode, show_prices, with_logos
+from logos import PACK_EMOJIS, display_slots, include_sold_out, reseller_mode, show_prices, show_stock, with_logos
 from autoemoji import (
     AUTO_PACKS, SLOT_MATCH, logo_counts_text, logo_source_counts, match_auto_slots,
 )
@@ -576,8 +576,10 @@ async def send_preview(chat_id, test=False):
     intro = "🧪 Send Test" if test else "👁 Preview"
     intro += f" · {logo_counts_text(plan.logo_counts)}"
     selected = len(plan.items) + len(plan.hidden) + len(plan.missing)
-    sold_out = sum(p["stock"] <= 0 for p in plan.items)
-    intro += f"\nShowing {len(plan.items)}/{selected} selected · {sold_out} sold out"
+    intro += f"\nShowing {len(plan.items)}/{selected} selected"
+    if show_stock(settings):
+        sold_out = sum(p["stock"] <= 0 for p in plan.items)
+        intro += f" · {sold_out} sold out"
     if plan.hidden:
         intro += f"\nHidden by per-item settings: {len(plan.hidden)}"
     if plan.missing:

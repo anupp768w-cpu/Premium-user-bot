@@ -74,7 +74,10 @@ class WordingTests(unittest.IsolatedAsyncioTestCase):
             item["stock"] = 0
         plan = build_plan(self.settings, self.items)
         self.assertEqual(plan.headline, "My own title")
-        self.assertIn("currently sold out", plan.text)
+        self.assertNotIn("sold out", plan.text.lower())
+        self.assertIn("Old plan", plan.text)
+        self.settings["emoji_slots"]["_show_stock"] = True
+        self.assertIn("currently sold out", build_plan(self.settings, self.items).text)
         self.assertNotIn("most affordable", plan.text)
         self.assertTrue(plan.text.endswith("Custom footer"))
         self.settings.update(footer_mode="none")

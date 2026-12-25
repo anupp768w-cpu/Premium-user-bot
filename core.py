@@ -317,13 +317,14 @@ def build_plan(settings, products):
         names = {item["key"]: (catalog_name(strip_urls(names.get(item["key"])))
                                or catalog_name(item["name"]) or "Product")
                  for item in items}
+    stock_visible = show_stock(settings)
     intro, action = message_text(design, int(settings.get("headline_index") or 0),
-                                 items, names, prices=prices)
+                                 items, names, prices=prices, show_stock=stock_visible)
     if action and footer and footer.get("label") == "Order via":
         footer = {**footer, "label": action}
     text, entities = render_list(
         items, footer=footer, emoji_slots=slots, brand_emojis=brands,
-        auto_logos=auto_logos, headline=headline, show_stock=show_stock(settings),
+        auto_logos=auto_logos, headline=headline, show_stock=stock_visible,
         layout=design.layout, template=design.template, style=design.style,
         names=names, intro=intro, show_prices=prices, show_payments=show_payments(settings),
         reseller=reseller)
