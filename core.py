@@ -9,6 +9,7 @@ and save_state(). That keeps the cycle rules unit-testable with mocks:
 - edit-instead option; panel changes apply next cycle (settings re-read)
 """
 
+import math
 import random
 import re
 import time
@@ -26,6 +27,9 @@ from render import (
 
 MIN_INTERVAL = 20          # floor, taaki Anup ka 30s cycle chal sake
 DEFAULT_INTERVAL = 30
+SHORT_WAIT = 60
+RECOVERY_INTERVAL = 300
+MAX_RECOVERY_INTERVAL = 1800
 
 DEFAULT_SETTINGS = {
     "enabled": False,
@@ -126,6 +130,38 @@ def legacy_flood_wait(settings, now=None):
     return paused and not manual and bool(re.fullmatch(r"FloodWait [0-9]+s", reason))
 
 
+def recovery_interval(settings):
+    """Apply once, on the first successful post after a long send wait.
+
+    Existing Supabase rows store the RPC and original duration in reason.
+    Success clears that field, so restarts cannot repeatedly double the gap.
+    """
+    current = settings.get("interval_seconds", DEFAULT_INTERVAL)
+    reason = (settings.get("safety") or {}).get("reason", "")
+    match = re.fullmatch(r"FloodWait ([0-9]+)s \(SendMessageRequest\)", reason)
+    if not match or int(match[1]) <= SHORT_WAIT:
+        return current
+    increased = min(MAX_RECOVERY_INTERVAL, max(RECOVERY_INTERVAL, 2 * current))
+    return max(current, increased)
+
+
+def post_delay(settings, *, manual=False, now=None):
+    """Remaining gap since the last successful regular post, across restarts."""
+    last = settings.get("last_posted") or {}
+    if last.get("group") != settings.get("group_target"):
+        return 0
+    now = time.time() if now is None else now
+    try:
+        sent_at = float(last["sent_at"])
+        extra = float(last.get("jitter", 0))
+    except (KeyError, ValueError, TypeError, OverflowError):
+        return 0
+    if not 0 < sent_at <= now or not 0 <= extra <= 60:
+        return 0
+    gap = MIN_INTERVAL if manual else settings.get("interval_seconds", DEFAULT_INTERVAL) + extra
+    return max(0, math.ceil(sent_at + gap - now))
+
+
 def classify_send_error(exc):
     """Telethon error -> (kind, seconds). Naam se pehchante hain taaki
     core Telegram import ke bina mock-test ho sake.
@@ -138,7 +174,7 @@ def classify_send_error(exc):
         seconds = None
     if name == "SlowModeWaitError":
         return "slowmode", seconds or 60
-    if name == "FloodWaitError":
+    if name in ("FloodWaitError", "FloodPremiumWaitError", "FloodTestPhoneWaitError"):
         return "flood", seconds or 60
     if name in _MUTE_ERRORS:
         return "mute", None
@@ -155,6 +191,8 @@ def apply_send_error(safety, exc, now=None):
         method = type(request).__name__ if request is not None else "request unknown"
         safety.update(paused_until=now + seconds, manual=False,
                       reason=f"FloodWait {seconds}s ({method})")
+        if seconds <= SHORT_WAIT:
+            return safety, None  # Scheduler resumes automatically. Status still shows the wait.
         return safety, (
             f"⏳ FloodWait ({method}) — {seconds} sec. "
             "Status mein bacha hua time dekho. Poster ON hai to wait ke baad khud chalega.")
@@ -305,6 +343,8 @@ async def run_cycle(settings, fetch_products, sender, alert, save_state,
                 await save_patch(patch)
             except Exception as e:  # post ho gaya, save fail par crash nahi
                 print(f"settings patch save nahi hua {patch!r}: {e!r}")
+                return False
+        return True
 
     paused, reason, paused_until, manual = safety_status(settings, checked_at)
     legacy_check = force and legacy_flood_wait(settings, checked_at)
@@ -358,10 +398,12 @@ async def run_cycle(settings, fetch_products, sender, alert, save_state,
             try:
                 message_id = await sender.edit(int(prev_id), plan)
             except Exception as e:
-                if legacy_check or classify_send_error(e)[0] != "generic":
-                    raise  # flood/mute par dobara send try karna risky hai
-                print(f"edit failed, naya post bhej raha hu: {e!r}")
-                message_id = None
+                if type(e).__name__ == "MessageNotModifiedError":
+                    # Telegram already has this exact list. Never repost it.
+                    message_id = int(prev_id)
+                elif legacy_check or type(e).__name__ not in (
+                        "MessageIdInvalidError", "MessageEditTimeExpiredError"):
+                    raise
         if message_id is None:
             message_id = await sender.send(plan)
     except Exception as e:
@@ -385,11 +427,23 @@ async def run_cycle(settings, fetch_products, sender, alert, save_state,
             print(f"purana post delete nahi hua: {e!r}")
     last_posted = {"group": settings["group_target"],
                    "message_id": message_id,
+                   "sent_at": time.time() if now is None else now,
+                   "jitter": jitter(settings),
                    "keys": [p["key"] for p in plan.items]}
     await save_state(last_posted)
     # Success: error counter reset + agla headline (rotation persist).
     patch = {"safety": record_send_success(settings.get("safety"))}
+    interval = recovery_interval(settings)
+    if interval > settings.get("interval_seconds", DEFAULT_INTERVAL):
+        patch["interval_seconds"] = interval
     if plan.headline or Design.current(settings).wording == "rotate":
         patch["headline_index"] = int(settings.get("headline_index") or 0) + 1
-    await persist(patch)
+    saved = await persist(patch)
+    if "interval_seconds" in patch:
+        if saved:
+            await alert(f"FloodWait ke baad auto-post interval {interval} sec kiya hai. "
+                        "Panel → Interval se badal sakte ho.")
+        else:
+            await alert(f"Post gaya, lekin interval save nahi hua. Panel → Interval "
+                        f"mein {interval} sec set karo.")
     return message_id

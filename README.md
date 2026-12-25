@@ -287,7 +287,7 @@ The rotation uses the existing `headline_index` setting.
 
 Userbot khud apni hifazat karta hai, tumhe kuch karna nahi padta:
 
-- **FloodWait** mein alert aur Status par Telegram request ka naam dikhega,
+- **FloodWait** mein Status par Telegram request ka naam dikhega,
   agar Telethon ne diya ho. ResolveUsernameRequest ya GetChannelsRequest
   group ki details ke liye hoti hai. SendMessageRequest post bhejti hai.
   App se manual post chal sakta hai jab bot ki koi ek request ruki ho.
@@ -296,6 +296,18 @@ Userbot khud apni hifazat karta hai, tumhe kuch karna nahi padta:
   **Status → Refresh** se baaki time dekho. Poster ON ho to wait ke baad
   automatic posting chalegi. Resume button ya /resume FloodWait nahi hatata.
   Purane saved wait ka end time deploy se nahi badlega.
+- **60 sec tak** ka wait scheduler khud handle karta hai. Status mein time
+  dikhta hai. Iske liye alag alert nahi aata. Lambe wait par alert aata hai.
+- **SendMessageRequest par 60 sec se zyada ka FloodWait** aaye to wait ke baad
+  pehli successful post par bot saved interval badhata hai. 30 sec ka interval
+  5 min ho jaata hai. Phir aisa wait aaya to 5 → 10 → 20 → 30 min tak badh
+  sakta hai. Pehle se 30 min se bada interval chhota nahi hoga. **Status**
+  mein naya interval pehle se dikhta hai. Save hone ke baad **Interval**
+  se badal sakte ho. Ye bot ki setting hai. Telegram ki limit alag ho sakti hai.
+- **Post Now** ke baad usi group ki agli auto post ka gap dobara shuru hota
+  hai. Restart par bhi last post ka time yaad rehta hai. Double tap se
+  duplicate rokne ke liye Post Now mein 20 sec ka minimum gap hai.
+  Timeout par bot usi cycle mein message dobara nahi bhejta.
 - Agar purane alert mein sirf `FloodWait 19685s` jaise seconds hain aur request
   ka naam nahi hai, owner **Post Now** ya Saved Messages mein `/postnow` se
   ek baar abhi regular group mein post try kar sakta hai. Success par purana

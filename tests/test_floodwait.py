@@ -162,3 +162,132 @@ class FloodTests(unittest.IsolatedAsyncioTestCase):
             self.assertIn("abhi nahi", await bot.post_now())
         self.client.get_entity.assert_not_awaited()
         self.save.assert_not_awaited()
+
+    async def test_long_send_wait_restart_and_recovery_only_once(self):
+        self.legacy_setup()
+        self.settings.update(safety={}, jitter_seconds=0, interval_seconds=30)
+        self.client.send_message.side_effect = [
+            FloodWaitError(SendMessageRequest(None, "list"), 10084),
+            SimpleNamespace(id=21), SimpleNamespace(id=22),
+        ]
+        self.client.delete_messages = AsyncMock()
+        await bot.do_cycle()
+        self.assertEqual(self.settings["safety"]["paused_until"], 20084)
+        self.assertIn("300 sec", panel.status_screen(self.settings, {}).text)
+        self.settings = core.merge_settings(self.settings)
+        self.save.side_effect = self.settings.update
+        with patch("time.time", return_value=20083):
+            self.assertIn("abhi nahi", await bot.post_now())
+            self.client.send_message.assert_awaited_once()
+        with patch("time.time", return_value=20084):
+            self.assertEqual(await bot.do_cycle(), 21)
+            self.assertEqual(self.settings["interval_seconds"], 300)
+            self.assertFalse(core.safety_status(self.settings)[0])
+            self.assertEqual(core.post_delay(self.settings), 300)
+        with patch("time.time", return_value=20383):
+            self.assertIsNone(await bot.do_cycle())
+            self.assertEqual(self.client.send_message.await_count, 2)
+        with patch("time.time", return_value=20384):
+            self.assertEqual(await bot.do_cycle(), 22)
+            self.assertEqual(self.settings["interval_seconds"], 300)
+
+    def test_spacing_is_specific_to_long_sends_and_never_reduces_interval(self):
+        for reason, current, expected in [
+            ("FloodWait 60s (SendMessageRequest)", 30, 30),
+            ("FloodWait 200s (ResolveUsernameRequest)", 30, 30),
+            ("SlowMode 10084s", 30, 30),
+            ("FloodWait 10084s (SendMessageRequest)", 300, 600),
+            ("FloodWait 10084s (SendMessageRequest)", 1500, 1800),
+            ("FloodWait 10084s (SendMessageRequest)", 3600, 3600),
+        ]:
+            with self.subTest(reason=reason, interval=current):
+                self.settings.update(safety={"reason": reason}, interval_seconds=current)
+                self.assertEqual(core.recovery_interval(self.settings), expected)
+
+    async def test_post_now_starts_new_gap_and_blocks_double_tap(self):
+        self.legacy_setup()
+        self.settings.update(safety={}, interval_seconds=40, jitter_seconds=0)
+        self.assertIn("✅", await bot.post_now())
+        self.assertIn("20 sec", await bot.post_now())
+        self.assertIsNone(await bot.do_cycle())
+        self.client.send_message.assert_awaited_once()
+        restored = core.merge_settings(self.settings)
+        self.assertEqual(core.post_delay(restored, now=10001), 39)
+        self.assertEqual(core.post_delay(restored, now=10040), 0)
+
+    async def test_send_timeout_with_premium_emoji_does_not_resend(self):
+        self.legacy_setup()
+        self.settings.update(safety={})
+        self.client.send_message.side_effect = TimeoutError()
+        await bot.do_cycle()
+        self.client.send_message.assert_awaited_once()
+        self.assertTrue(core.safety_status(self.settings)[0])
+
+    async def test_edit_no_change_or_timeout_never_creates_new_message(self):
+        self.legacy_setup()
+        self.settings.update(safety={}, edit_instead=True,
+                             last_posted={"group": "@example", "message_id": 20})
+        self.client.edit_message = AsyncMock(side_effect=bot.MessageNotModifiedError(None))
+        self.assertEqual(await bot.do_cycle(), 20)
+        with patch("time.time", return_value=11000):
+            self.client.edit_message.side_effect = TimeoutError()
+            self.assertIsNone(await bot.do_cycle())
+        self.client.send_message.assert_not_awaited()
+
+    async def test_short_wait_is_quiet_and_resumes_on_time(self):
+        self.legacy_setup()
+        self.settings.update(safety={})
+        self.client.send_message.side_effect = [
+            FloodWaitError(SendMessageRequest(None, "list"), 17), SimpleNamespace(id=8)]
+        await bot.do_cycle()
+        self.assertEqual(self.settings["safety"]["paused_until"], 10017)
+        bot.alert.assert_not_awaited()
+        with patch("time.time", return_value=10017):
+            self.assertEqual(await bot.do_cycle(), 8)
+        self.assertEqual(self.settings["interval_seconds"], 30)
+
+    async def test_database_write_failure_keeps_wait_in_memory(self):
+        from unittest.mock import MagicMock
+        db = MagicMock()
+        db.patch = AsyncMock(side_effect=TimeoutError())
+        db.get = AsyncMock(return_value=MagicMock(json=lambda: [self.settings]))
+        wait = {"reason": "FloodWait 10084s (SendMessageRequest)", "paused_until": 20084}
+        with patch.object(bot, "http", db, create=True), \
+                patch.object(bot, "_unsaved_wait", None), \
+                patch.object(bot, "_local_overrides", {}):
+            with self.assertRaises(TimeoutError):
+                await bot.save_settings({"safety": wait})
+            loaded = await bot.load_settings()
+            self.assertTrue(core.safety_status(loaded, now=20083)[0])
+            self.settings["safety"] = dict(wait, paused_until=30000)
+            self.assertEqual((await bot.load_settings())["safety"]["paused_until"], 30000)
+
+    async def test_scheduler_honors_manual_post_then_short_wait(self):
+        import asyncio
+        self.legacy_setup()
+        self.settings.update(safety={}, interval_seconds=30, jitter_seconds=0,
+                             delete_previous=False)
+        self.client.send_message.side_effect = [
+            SimpleNamespace(id=1),
+            FloodWaitError(SendMessageRequest(None, "list"), 17),
+            SimpleNamespace(id=2),
+        ]
+        clock = [10000]
+        sleeps = []
+
+        async def advance(delay):
+            sleeps.append(delay)
+            if len(sleeps) >= 3:
+                raise asyncio.CancelledError
+            clock[0] += delay
+
+        with patch("time.time", side_effect=lambda: clock[0]), \
+                patch.object(bot.asyncio, "sleep", side_effect=advance):
+            self.assertIn("✅", await bot.post_now())
+            with self.assertRaises(asyncio.CancelledError):
+                await bot.poster_loop()
+        self.assertEqual(sleeps, [30, 17, 30])
+        self.assertEqual(self.client.send_message.await_count, 3)
+        self.assertEqual(self.settings["last_posted"]["sent_at"], 10047)
+        self.assertEqual(self.settings["last_posted"]["message_id"], 2)
+        bot.alert.assert_not_awaited()

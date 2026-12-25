@@ -19,7 +19,8 @@ from catalog import format_price, normalise_selection, stock_label, strip_urls, 
 from autoemoji import SLOT_MATCH
 from design import Design, STYLES, TEMPLATES, WORDING
 from logos import BRANDS, PAYMENTS, LAYOUTS, display_names, display_slots, layout_mode, show_stock
-from core import MIN_INTERVAL, cleared_safety, legacy_flood_wait, safety_status
+from core import (MIN_INTERVAL, cleared_safety, legacy_flood_wait, post_delay,
+                  recovery_interval, safety_status)
 from render import (
     EMOJI_SLOTS, FOOTER_MODES, headline_pool, normalise_brand_emojis,
     normalise_emoji_slots, normalise_headlines, pick_headline,
@@ -165,8 +166,8 @@ def interval_screen(settings):
             [("✍️ Custom seconds", "prompt:interval")],
             _back()]
     return Screen(f"⏱ Interval: har {current} sec me ek list post\n"
-                  "⚠️ 30 sec aggressive hai - flood/restriction risk. "
-                  "Delete-previous ON rakho.", rows)
+                  "30 sec par FloodWait ka risk hai. Lambe send wait ke baad "
+                  "pehli successful post par interval badhega (5–30 min).", rows)
 
 
 def group_screen(settings):
@@ -441,12 +442,20 @@ def status_screen(settings, info, now=None):
     selected = normalise_selection(settings.get("selected"))
     last_posted = settings.get("last_posted") or {}
     safety = safety_line(settings, now)
+    recovery = recovery_interval(settings)
+    remaining = post_delay(settings, now=now)
+    spacing = ""
+    if recovery > settings.get("interval_seconds", 30):
+        spacing = f"Agli successful post ke baad interval: {recovery} sec\n"
+    elif not safety and settings.get("enabled") and remaining:
+        spacing = f"Agli auto post ~{remaining} sec mein\n"
     errors = (settings.get("safety") or {}).get("consecutive_errors", 0)
     text = (
         "📊 Status\n"
         f"Poster: {'ON' if settings.get('enabled') else 'OFF'} · "
         f"har {settings.get('interval_seconds', 30)} sec\n"
         + (f"{safety}\n" if safety else "Safety: ✅ koi pause nahi\n")
+        + spacing
         + f"Lagataar send errors: {errors}\n"
         f"Headlines: "
         f"{'ON' if settings.get('headlines_enabled', True) is not False else 'OFF'}"

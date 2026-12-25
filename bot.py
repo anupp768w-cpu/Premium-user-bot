@@ -26,11 +26,7 @@ from datetime import datetime, timedelta, timezone
 
 import httpx
 from telethon import Button, TelegramClient, events
-from telethon.errors import (
-    ChannelPrivateError, ChatWriteForbiddenError, FloodWaitError,
-    DocumentInvalidError, MessageNotModifiedError,
-    SlowModeWaitError, UserBannedInChannelError,
-)
+from telethon.errors import DocumentInvalidError, FloodWaitError, MessageNotModifiedError
 from telethon.sessions import StringSession
 from telethon.tl.functions.messages import GetStickerSetRequest
 from telethon.tl.types import (
@@ -50,7 +46,7 @@ from autoemoji import (
 from catalog import CatalogError, parse_catalog, select_products
 from core import (
     SkipCycle, build_plan, jitter, legacy_flood_wait, manual_logos, merge_settings, run_cycle,
-    safety_status,
+    post_delay, safety_status,
 )
 from panel import (
     PanelState, apply_callback, apply_prompt, is_admin, prompt_text,
@@ -60,11 +56,6 @@ from render import (
     EMOJI_SLOTS, extract_custom_emoji, normalise_brand_emojis,
     normalise_emoji_slots,
 )
-
-# Auto-safety errors: in par custom-emoji fallback retry bhi nahi hoga,
-# core safety pause lagayega (account safe rahe).
-SAFETY_ERRORS = (FloodWaitError, SlowModeWaitError, ChatWriteForbiddenError,
-                 UserBannedInChannelError, ChannelPrivateError)
 
 log = logging.getLogger("cuppons-userbot")
 IST = timezone(timedelta(hours=5, minutes=30))
@@ -120,6 +111,7 @@ _logo_lock = asyncio.Lock()
 NEW_COLUMNS = ("headlines", "headlines_enabled", "headline_index", "safety")
 _local_overrides = {}
 _schema_missing = {"value": False, "alerted": False}
+_unsaved_wait = None
 
 
 async def load_settings():
@@ -130,17 +122,28 @@ async def load_settings():
     if _schema_missing["value"]:
         settings.update(_local_overrides)
         settings = merge_settings(settings)
+    # A failed database write must not turn a long Telegram wait into a
+    # retry on the next cycle. Never shorten a newer wait read from storage.
+    if _unsaved_wait and not settings["safety"]["manual"]:
+        if _unsaved_wait["paused_until"] > settings["safety"]["paused_until"]:
+            settings["safety"] = _unsaved_wait.copy()
     return settings
 
 
 async def save_settings(patch):
+    global _unsaved_wait
     if not patch:
         return
     for key in NEW_COLUMNS:
         if key in patch:
             _local_overrides[key] = patch[key]
+    safety = patch.get("safety")
+    if safety and safety.get("reason", "").startswith("FloodWait"):
+        _unsaved_wait = safety.copy()
     r = await http.patch(SETTINGS_URL, headers=SB_HEADERS, json=patch)
     if r.status_code < 400:
+        if safety is not None:
+            _unsaved_wait = None
         return
     if any(key in patch for key in NEW_COLUMNS):
         _schema_missing["value"] = True
@@ -290,10 +293,10 @@ async def send_plan(client, target, plan, *, allow_fallback=True):
         return await client.send_message(
             target, plan.text, parse_mode=None,
             formatting_entities=entities, link_preview=False)
-    except SAFETY_ERRORS:
-        raise  # flood/mute par retry nahi - core safety pause lagayega
-    except Exception:
-        if not allow_fallback or not any(e["type"] == "custom_emoji" for e in plan.entities):
+    except DocumentInvalidError:
+        # A timeout has an unknown delivery outcome. Only retry an explicit
+        # invalid-document rejection when we actually sent custom emoji.
+        if not allow_fallback or not any(isinstance(e, MessageEntityCustomEmoji) for e in entities):
             raise
         log.warning("custom emoji send fail, unicode fallback bhej raha hu")
         return await client.send_message(
@@ -385,6 +388,9 @@ async def post_now():
         settings = await load_settings()
         if safety_status(settings)[0] and not legacy_flood_wait(settings):
             return f"{safety_line(settings)}\nPost Now abhi nahi chalega."
+        remaining = post_delay(settings, manual=True)
+        if remaining:
+            return f"Abhi post gaya hai. Post Now ke liye {remaining} sec baaki hain."
         try:
             message_id = await _post_cycle(force=True, settings=settings)
         except FloodWaitError as exc:
@@ -398,6 +404,9 @@ async def post_now():
 async def _post_cycle(force, settings=None):
     if settings is None:
         settings = await load_settings()
+    # The scheduler may have been waiting on the lock behind Post Now.
+    if post_delay(settings, manual=force):
+        return None
     if not normalise_emoji_slots(settings.get("auto_emoji_slots")):
         # Pehli zaroorat par automatic fetch (throttled, fail = unicode).
         await fetch_auto_emoji_slots()
@@ -426,16 +435,20 @@ async def poster_loop():
                     max(paused_until - time.time(), 0), 60)
                 await asyncio.sleep(wait)
                 continue
+            remaining = post_delay(settings)
+            if remaining:
+                await asyncio.sleep(min(remaining, 60))
+                continue
             await do_cycle()
             settings = await load_settings()
-            paused, _r, paused_until, manual = safety_status(settings)
-            if paused and not manual:
-                await asyncio.sleep(min(
-                    max(paused_until - time.time(), 0),
-                    settings["interval_seconds"] + jitter(settings) + 300))
+            if safety_status(settings)[0]:
+                continue  # Recheck the persisted deadline at the top of the loop.
+            remaining = post_delay(settings)
+            if remaining:
+                await asyncio.sleep(min(remaining, 60))
             else:
-                await asyncio.sleep(
-                    settings["interval_seconds"] + jitter(settings))
+                # No timestamp after a skipped catalog or a storage failure.
+                await asyncio.sleep(settings["interval_seconds"] + jitter(settings))
         except FloodWaitError as e:
             # Posting ke bahar ka flood (jaise entity fetch) - safety
             # state core pehle hi persist kar chuka hota hai jab send
