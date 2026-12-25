@@ -121,6 +121,7 @@ class Approval:
     terms: Quote
     text: str
     entities: tuple
+    products: tuple
     random_id: int
 
 
@@ -189,14 +190,16 @@ class StarsPanel:
         if safety_status(settings)[0]:
             raise StopPost("Safety pause active hai. Koi paid post nahi bheji.")
         plan = build_plan(settings, await self.fetch())
-        return plan.text, tuple(self.entities(plan.entities, premium))
+        # Hidden prices and inventory still matter when approving a paid post.
+        products = tuple((row["key"], row["usd"], row["stock"]) for row in plan.items)
+        return plan.text, tuple(self.entities(plan.entities, premium)), products
 
     async def preview(self, settings, premium):
         version = self.generation
         terms = await quote(self.client, saved_group(settings))
         if terms.balance < terms.fee:
             raise StopPost(terms.summary)
-        text, entities = await self.plan(settings, premium)
+        text, entities, products = await self.plan(settings, premium)
         preview = await self.tell(text, formatting_entities=list(entities))
         if self.generation != version:
             return
@@ -209,12 +212,12 @@ class StarsPanel:
                      [button("❌ Cancel", "no:" + code)]])
         if self.generation == version:
             self.pending = Approval(code, prompt.id, time.monotonic() + TTL, terms,
-                                    text, entities, secrets.randbits(63) or 1)
+                                    text, entities, products, secrets.randbits(63) or 1)
 
     async def confirm(self, draft, version, premium):
         settings = await self.load()
-        text, entities = await self.plan(settings, premium)
-        if text != draft.text or entities != draft.entities:
+        text, entities, products = await self.plan(settings, premium)
+        if text != draft.text or entities != draft.entities or products != draft.products:
             raise StopPost("Post, price ya stock badal gaya. Naya preview dekho.")
         live = await quote(self.client, saved_group(settings))
         if not confirmation_matches(draft.terms, live):

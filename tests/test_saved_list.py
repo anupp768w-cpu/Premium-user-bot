@@ -60,6 +60,19 @@ class SavedListTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(any(isinstance(e, MessageEntityCustomEmoji) for e in entities))
         self.assertEqual(self.settings, before)
 
+    async def test_no_price_is_only_for_this_copy(self):
+        before = deepcopy(self.settings)
+        self.event.raw_text = "/list noprice"
+        await bot.on_saved_command(self.event)
+        text = self.message.edit.await_args.args[0]
+        self.assertIn("CapCut Pro", text)
+        self.assertNotIn("USDT", text)
+        self.assertNotIn("2.85", text)
+        self.assertEqual(before, self.settings)
+        self.event.raw_text = "/list"
+        await bot.on_saved_command(self.event)
+        self.assertIn("2.85 USDT", self.message.edit.await_args.args[0])
+
     async def test_unicode_fallback_keeps_text(self):
         self.message.edit.side_effect = [DocumentInvalidError(None), None]
         await bot.on_saved_command(self.event)
@@ -71,7 +84,7 @@ class SavedListTests(unittest.IsolatedAsyncioTestCase):
     async def test_catalog_failure_does_not_publish_old_prices(self):
         bot.fetch_products.side_effect = CatalogError("offline")
         await bot.on_saved_command(self.event)
-        self.assertIn("Live list nahi mili", self.message.edit.await_args.args[0])
+        self.assertIn("Live list unavailable", self.message.edit.await_args.args[0])
 
     async def test_edit_wait_does_not_trigger_retries(self):
         self.message.edit.side_effect = FloodWaitError(None, 60)

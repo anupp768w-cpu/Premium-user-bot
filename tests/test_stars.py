@@ -198,13 +198,24 @@ class StarsTests(unittest.IsolatedAsyncioTestCase):
         action, mid = await self.prepare()
         draft = self.panel.pending
         self.settings["emoji_slots"]["_template"] = "cards"
-        text, entities = await self.panel.plan(self.settings, True)
+        text, entities, products = await self.panel.plan(self.settings, True)
+        self.assertEqual(products, draft.products)
         self.assertEqual(text, draft.text)
         self.assertNotEqual(entities, draft.entities)
         await self.tap(action, mid=mid)
         self.assertFalse(self.client.sent)
         self.assertIsNone(self.panel.pending)
         self.assertIn("Naya preview", self.messages[-1][0])
+
+    async def test_hidden_price_or_stock_change_requires_fresh_approval(self):
+        self.settings["emoji_slots"].update(_show_prices=False, _show_stock=False)
+        for field in ("usd", "stock"):
+            action, mid = await self.prepare()
+            self.assertNotIn("USDT", self.panel.pending.text)
+            self.items[0][field] += 1
+            await self.tap(action, mid=mid)
+            self.assertFalse(self.client.sent)
+            self.assertIsNone(self.panel.pending)
 
     async def test_timeout_is_not_retried(self):
         self.client.fail_send = True

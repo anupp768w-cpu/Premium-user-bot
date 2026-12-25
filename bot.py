@@ -551,22 +551,22 @@ async def send_preview(chat_id, test=False):
         plan = build_plan(settings, await fetch_products())
         info["logo_sources"] = logo_counts_text(plan.logo_counts)
     except Exception as e:
-        await control_bot.send_message(chat_id, f"❌ Preview nahi bana: {e}")
+        await control_bot.send_message(chat_id, f"❌ Preview unavailable: {e}")
         return
     # Preview/Send Test safety pause me bhi chalte hain (group me kuch
     # nahi jata), lekin pause ki haalat saaf bata do. Preview me agla
     # rotating headline hi dikhta hai.
     intro = "🧪 Send Test" if test else "👁 Preview"
     intro += f" · {logo_counts_text(plan.logo_counts)}"
-    intro += "\n📌 Saved Messages mein /list likho. List par Forward tap karke group chuno."
+    intro += "\n📌 In Saved Messages, use /list or /list noprice, then tap Forward."
     if plan.headline:
-        intro += f"\n🔥 Agla headline: {plan.headline}"
+        intro += f"\n🔥 Next headline: {plan.headline}"
     safety = safety_line(settings)
     if legacy_flood_wait(settings):
         intro += f"\n{safety}"
     elif safety:
-        intro += (f"\n{safety}\nPreview/Test chalega, lekin group post "
-                  "pause ke baad hi jayega.")
+        intro += (f"\n{safety}\nThis preview is private. "
+                  "Group posting is paused.")
     await control_bot.send_message(chat_id, intro)
     await send_plan(control_bot, chat_id, plan)
 
@@ -678,7 +678,7 @@ async def on_design(event, data):
         return
     applying = action == "apply_design"
     if not applying:
-        hint = "Rotate changes the text after each regular post." if draft.wording == "rotate" else "Tap Apply to save changes."
+        hint = "Rotate changes the text after each regular post." if draft.rotates else "Tap Apply to save changes."
         await event.answer(f"Preview · {draft.label}\n{hint}")
     try:
         # A fresh catalog on open and Apply. Nearby style taps can reuse it.
@@ -842,19 +842,23 @@ async def on_panel_message(event):
 
 # ---------- Saved Messages backup commands (user client) ----------
 
-async def saved_list(message):
+async def saved_list(message, *, no_price=False):
     """Turn the owner's plain /list message into a manually shareable list."""
     if message.fwd_from or message.media:
         return
     try:
         settings = await load_settings()
+        if no_price:
+            slots = display_slots(settings)
+            slots["_show_prices"] = False
+            settings = {**settings, "emoji_slots": slots}
         plan = build_plan(settings, await fetch_products())
     except SkipCycle as exc:
         await message.edit(f"❌ {exc}", parse_mode=None, link_preview=False)
         return
     except Exception as exc:
         log.warning("Saved list unavailable (%s)", type(exc).__name__)
-        await message.edit("❌ Live list nahi mili. Thodi der baad /list bhejo.",
+        await message.edit("❌ Live list unavailable. Try /list again later.",
                            parse_mode=None, link_preview=False)
         return
 
@@ -877,17 +881,17 @@ async def on_saved_command(event):
     parts = text.split(maxsplit=1)
     cmd = parts[0].lower()
     arg = parts[1].strip() if len(parts) > 1 else ""
-    if cmd == "/list" and not arg:
+    if cmd == "/list" and arg.lower() in ("", "noprice"):
         try:
-            await saved_list(event.message)
+            await saved_list(event.message, no_price=bool(arg))
         except FloodWaitError as exc:
             log.warning("Saved list edit FloodWait %ss", exc.seconds)
             if control_bot is not None and ADMIN_ID:
-                await alert(f"Saved Messages mein /list edit par FloodWait {exc.seconds}s.")
+                await alert(f"Saved Messages edit FloodWait {exc.seconds}s.")
         except Exception as exc:
             log.warning("Saved list edit failed (%s)", type(exc).__name__)
             if control_bot is not None and ADMIN_ID:
-                await alert(f"Saved Messages mein /list edit nahi hua ({type(exc).__name__}).")
+                await alert(f"Could not edit /list in Saved Messages ({type(exc).__name__}).")
         return
     try:
         if cmd == "/on":
@@ -906,7 +910,7 @@ async def on_saved_command(event):
         elif cmd in ("/preview", "/test", "/catalog"):
             settings = await load_settings()
             plan = build_plan(settings, await fetch_products())
-            await event.reply("👁 Preview (group me aisa jayega, bina buttons/URL):")
+            await event.reply("👁 Group preview without buttons or links")
             await send_plan(user_client, "me", plan)
         elif cmd == "/status":
             settings = await load_settings()
@@ -945,10 +949,11 @@ async def on_saved_command(event):
                 "⚠️ Auto premium emojis nahi mile — unicode fallback chalega.")
         elif cmd == "/help":
             await event.reply(
-                "Asli control inline-button panel me hai (control bot ko "
-                "/panel bhejo).\n/list — live list banao, phir Forward se group chuno.\n"
+                "Open /panel in the control bot.\n"
+                "/list — create a live list for forwarding.\n"
+                "/list noprice — hide prices for this copy only.\n"
                 "Saved Messages backup: /on /off /postnow "
-                "/preview /test /status /resume (safety pause hatao)\n"
+                "/preview /test /status /resume (clear a manual pause)\n"
                 "/setemoji <slot> <premium emoji>\n"
                 "/setbrandemoji <key> <premium emoji>")
     except FloodWaitError as e:

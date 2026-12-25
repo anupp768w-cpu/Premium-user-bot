@@ -14,7 +14,7 @@ import json
 import re
 import unicodedata
 
-from logos import PAYMENTS, show_stock as stock_visible
+from logos import PAYMENTS, show_prices as prices_visible, show_stock as stock_visible
 from design import Design
 from wording import message_pool
 from autoemoji import brand_icon_for
@@ -24,7 +24,8 @@ DEFAULT_BOT_USERNAME = "TheCupponsStoreBot"
 DIVIDER = "──────────────────"
 RULES = {"original": DIVIDER, "signature": "━━━━━  ◇  ━━━━━",
          "studio": "", "edition": "━━━━━━━━━━━━━━",
-         "press": "┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄", "clean": ""}
+         "press": "┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄", "clean": "",
+         "bloom": "˚  ·  ✿  ·  ˚", "ticket": "✂︎ ┄ ┄ ┄ ┄ ┄ ┄ ┄ ┄", "mono": ""}
 FOOTER_MODES = ("bot", "own", "bio", "custom", "none")
 
 EMOJI_SLOTS = {
@@ -79,17 +80,36 @@ def normalise_headlines(raw):
     return out
 
 
+_MONEY = re.compile(
+    r"(?:[$₹€£]|\b(?:USDT|USD|INR|Rs\.?))\s*\d[\d,.]*"
+    r"|\d[\d,.]*\s*(?:USDT\b|USD\b|INR\b|Rs\b|[$₹€£])", re.I)
+
+
+def contains_amount(text):
+    return bool(_MONEY.search(unicodedata.normalize("NFKC", text)))
+
+
+def catalog_name(text):
+    """Remove explicit currency amounts without stripping plan lengths or editions."""
+    if not contains_amount(text):
+        return text
+    return _MONEY.sub("", unicodedata.normalize("NFKC", text)).strip(" •·|/—–-()")
+
+
 def headline_pool(settings):
     """Keep owner headlines ahead of message titles and the original list rotation."""
     custom = normalise_headlines((settings or {}).get("headlines"))
+    prices = prices_visible(settings)
+    if not prices:
+        custom = [line for line in custom if not contains_amount(line)]
     if custom:
         return custom
-    messages = message_pool(Design.current(settings))
+    messages = message_pool(Design.current(settings), prices=prices)
     if messages:
         return [message.title for message in messages]
-    if stock_visible(settings):
-        return list(DEFAULT_HEADLINES)
-    return [line for line in DEFAULT_HEADLINES if "𝗦𝗧𝗢𝗖𝗞" not in line]
+    return [line for line in DEFAULT_HEADLINES
+            if (stock_visible(settings) or "𝗦𝗧𝗢𝗖𝗞" not in line)
+            and (prices or "𝗣𝗥𝗜𝗖𝗘𝗦" not in line)]
 
 
 def pick_headline(settings):
@@ -280,21 +300,34 @@ def _render_footer(builder, parts, slots):
         builder.add(parts["text"], bold=True)
 
 
-def _header(b, slots, headline, store_name, style, count):
+def _header(b, slots, headline, store_name, style, count, show_prices):
+    fallback = f"{store_name} — Live Prices" if show_prices else store_name
+    label = "Price list" if show_prices else "Catalog"
     if style != "original":
         # Use Telegram's native bold for the alternate mastheads. Preserve custom wording.
         title = (unicodedata.normalize("NFKC", headline)
                  if headline in DEFAULT_HEADLINES else headline)
-        title = title or f"{store_name} — Live Prices"
+        title = title or fallback
         subtitle = headline and title.casefold() != store_name.casefold()
-        if style == "studio":
+        if style == "bloom":
+            b.add("❀  ").add(title, bold=True).add("  ❀")
+            if subtitle:
+                b.add("\n").add(store_name, italic=True)
+        elif style == "ticket":
+            b.add("╭  ").add(store_name.upper(), bold=True)
+            b.add("   ").add(f"{count:02d} ITEM" + ("S" if count != 1 else ""), italic=True)
+            b.add("\n╰  ").add(title if subtitle else label, italic=True)
+        elif style == "mono":
+            b.add("■  ").add(store_name.upper(), bold=True)
+            b.add("\n└  ").add(title if subtitle else label)
+        elif style == "studio":
             b.add(title, bold=True).add("\n")
             if subtitle:
                 b.add(store_name).add("  ·  ")
             b.add(f"{count} product" + ("s" if count != 1 else ""), italic=True)
             b.quote_from(0, 0)
         elif style == "edition":
-            b.add("PRICE LIST   /   ", italic=True).add(f"{count:02d} ITEMS" if count != 1 else "01 ITEM")
+            b.add(label.upper() + "   /   ", italic=True).add(f"{count:02d} ITEMS" if count != 1 else "01 ITEM")
             b.add("\n").add(title, bold=True)
             if subtitle:
                 b.add("  ·  ").add(store_name, italic=True)
@@ -304,7 +337,7 @@ def _header(b, slots, headline, store_name, style, count):
                 b.add("\n").add(store_name, italic=True)
         elif style == "press":
             b.add(store_name.upper() if subtitle else title, bold=True)
-            b.add("\n").add(title if subtitle else "Price list", italic=True)
+            b.add("\n").add(title if subtitle else label, italic=True)
         else:
             b.add(title, bold=True)
             if subtitle:
@@ -322,7 +355,7 @@ def _header(b, slots, headline, store_name, style, count):
     else:
         b.slot(slots, "header")
         b.add(" ")
-        b.add(f"{store_name} — Live Prices", bold=True)
+        b.add(fallback, bold=True)
 
 
 def _logo(b, item, slots, brands, auto_logos):
@@ -341,8 +374,8 @@ def _logo(b, item, slots, brands, auto_logos):
         b.slot(slots, "product")
 
 
-def _stock(b, item, slots, sold_out):
-    b.add(" · ")
+def _stock(b, item, slots, sold_out, *, stacked=False):
+    b.add("\n    " if stacked else " · ")
     if sold_out:
         b.slot(slots, "sold_out")
         b.add(" ")
@@ -358,7 +391,8 @@ def _stock(b, item, slots, sold_out):
 def render_list(items, footer=None, emoji_slots=None, brand_emojis=None,
                 store_name="Cuppons Store", auto_logos=True, headline=None,
                 show_stock=True, layout="spaced", names=None,
-                template="classic", style="original", intro=""):
+                template="classic", style="original", intro="",
+                show_prices=True, show_payments=True):
     """One premium list post -> (plain_text, entity_dicts)."""
     if not items:
         raise CatalogError("no selected products to post")
@@ -366,7 +400,7 @@ def render_list(items, footer=None, emoji_slots=None, brand_emojis=None,
     brands = normalise_brand_emojis(brand_emojis)
     b = TextBuilder()
     headline = strip_urls(re.sub(r"<[^>]+>", "", str(headline or ""))).strip()
-    _header(b, slots, headline, store_name, style, len(items))
+    _header(b, slots, headline, store_name, style, len(items), show_prices)
     rule = "\n" + RULES.get(style, DIVIDER)
     b.add(rule).add("\n")
     if intro:
@@ -384,13 +418,14 @@ def render_list(items, footer=None, emoji_slots=None, brand_emojis=None,
         card = template == "cards" or spotlight
         sold_out = int(item.get("stock") or 0) <= 0
         name = strip_urls((names or {}).get(item["key"])) or strip_urls(item["name"]) or item["key"]
-        amount = format_price(item["usd"])
-        price = f"{amount} USDT"
+        if show_prices:
+            amount = format_price(item["usd"])
+            price = f"{amount} USDT"
         if spotlight:
             b.add("FEATURED", italic=True).add("\n")
         elif template == "numbered":
             b.add(f"{index + 1:02d}", bold=True).add("   ")
-        elif template == "price":
+        elif template == "price" and show_prices:
             b.add(price, bold=True).add("\n" if layout == "stacked" else "   /   ")
         elif template == "outline":
             branch = "└" if index == len(items) - 1 else ("┌" if not index else "├")
@@ -398,7 +433,7 @@ def render_list(items, footer=None, emoji_slots=None, brand_emojis=None,
         _logo(b, item, slots, brands, auto_logos)
         b.add(" ").add(name, bold=card or template in ("mini", "ledger"),
                        italic=template == "collection", strike=sold_out)
-        if template != "price":
+        if show_prices and template != "price":
             separator = {"mini": "  ·  ", "ledger": "   /   ", "outline": "  ·  ",
                          "collection": "   →   "}.get(template, " — ")
             if layout == "stacked" or spotlight:
@@ -411,21 +446,24 @@ def render_list(items, footer=None, emoji_slots=None, brand_emojis=None,
             else:
                 b.add(price, bold=template != "mini", italic=template == "mini")
         if show_stock or sold_out:
-            _stock(b, item, slots, sold_out)
+            _stock(b, item, slots, sold_out, stacked=not show_prices and layout == "stacked")
         if card:
             b.quote_from(start, first_entity)
     if template == "collection":
         b.quote_from(list_start, list_entity)
+    if not show_payments and not footer:
+        return b.build()
     b.add(rule)
     if style == "edition" and footer:
         b.add("\n")
         _render_footer(b, footer, slots)
-    b.add("\nPay via  " if style == "original" else "\n")
-    b.slot(slots, "binance")
-    b.add(" Binance Pay", bold=True)
-    b.add("  ·  ")
-    b.slot(slots, "upi")
-    b.add(" UPI", bold=True)
+    if show_payments:
+        b.add("\nPay via  " if style == "original" else "\n")
+        b.slot(slots, "binance")
+        b.add(" Binance Pay", bold=True)
+        b.add("  ·  ")
+        b.slot(slots, "upi")
+        b.add(" UPI", bold=True)
     if footer and style != "edition":
         b.add("\n")
         _render_footer(b, footer, slots)

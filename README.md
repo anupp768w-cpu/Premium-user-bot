@@ -55,6 +55,23 @@ jata hai. Changes bina restart agle cycle se apply hote hain.
 
 ## ✍️ English message text
 
+**Hide prices for every post** with `/panel` → **💰 Prices** → **OFF**.
+Use **Preview** to check the catalog. **💳 Payments** separately controls
+the Binance Pay and UPI row. Both switches start ON and save immediately.
+Turn **Show stock** off as well for a names-only list. Sold-out items
+marked for inclusion still show their availability.
+
+**Hide prices for one copy** by sending `/list noprice` in Saved Messages.
+This leaves scheduled posts unchanged. The normal `/list` command follows
+the panel settings.
+
+With prices hidden, the bot switches to catalog headings and introductions
+and omits the USDT amounts. It skips custom headlines and footers containing
+recognized amounts such as $10, ₹499 or 2.50 USDT, and strips these amounts
+from product labels. Check custom text for bare amounts or other currencies.
+The private product picker still shows live prices. Stars approval still
+checks the underlying prices and inventory before a paid post.
+
 Open the private control bot and select `/panel` → **Message text**. Preview a
 message with the selected products, then tap **Apply message**. Existing posts
 keep the original wording until you apply a change.
@@ -62,6 +79,9 @@ keep the original wording until you apply a change.
 - **Rotate** cycles through nine English messages using the same layout. A
   successful regular post or edit advances the rotation. Previews, failed
   sends and manual Stars posts leave the rotation unchanged.
+- **Rotate new 6** cycles through **Enquiry**, **Device guide**, **Quick note**,
+  **First pick**, **Gift guide** and **For teams**. Choose any one to keep
+  that message. All six work with either price setting.
 - **Match template** uses the message paired with the selected template.
   Selecting another template also selects its message unless Rotate is on.
 - **List only** restores the original price list without an introduction.
@@ -70,7 +90,7 @@ keep the original wording until you apply a change.
   message. Budget finds the cheapest available product. Featured uses the
   first available product in your selected order. Both use live prices.
 
-Custom headlines and custom footers stay in place. The standard bot footer
+Custom headlines and footers remain saved. The standard bot footer
 uses the order prompt from the selected message. All designs keep the same
 product order, stock visibility, payment methods and logo settings.
 
@@ -81,6 +101,10 @@ between design and text using the buttons in the preview. **Apply design**
 or **Apply message** saves the entire draft. **Saved** restores the current
 settings and **Panel** leaves without saving. Each Stars post still needs
 a fresh manual confirmation.
+
+**Bloom** frames the heading with flowers. **Ticket** shows a tear-off
+divider and item count. **Mono** uses a compact two-line header. Each
+works with all nine product templates.
 
 | Template | Product list |
 | --- | --- |

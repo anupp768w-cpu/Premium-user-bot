@@ -18,7 +18,8 @@ from datetime import datetime, timedelta, timezone
 from catalog import format_price, normalise_selection, stock_label, strip_urls, toggle_always, toggle_selection
 from autoemoji import SLOT_MATCH
 from design import Design, STYLES, TEMPLATES, WORDING
-from logos import BRANDS, PAYMENTS, LAYOUTS, display_names, display_slots, layout_mode, show_stock
+from logos import (BRANDS, PAYMENTS, LAYOUTS, display_names, display_slots, layout_mode,
+                   show_payments, show_prices, show_stock)
 from core import (MIN_INTERVAL, cleared_safety, legacy_flood_wait, post_delay,
                   recovery_interval, safety_status)
 from render import (
@@ -76,17 +77,17 @@ def safety_line(settings, now=None):
     if not paused:
         return ""
     if manual:
-        return f"🛑 Safety pause: {reason} — Resume dabane tak post band hai"
+        return f"🛑 Safety pause: {reason} — tap Resume to continue"
     now = time.time() if now is None else now
     remaining = max(math.ceil(paused_until - now), 0)
     until = datetime.fromtimestamp(paused_until, IST).strftime("%d %b %H:%M:%S")
     hours, remainder = divmod(remaining, 3600)
     minutes, seconds = divmod(remainder, 60)
-    after = "phir automatic resume" if settings.get("enabled") else "Poster OFF hai"
+    after = "automatic posting will resume" if settings.get("enabled") else "automatic posting is off"
     if legacy_flood_wait(settings, now):
-        after = "🚀 Post Now se abhi ek baar try kar sakte ho."
-    return (f"⏳ {reason} — {until} IST tak "
-            f"({hours:02}:{minutes:02}:{seconds:02} baaki), {after}")
+        after = "🚀 Post Now is available for one check."
+    return (f"⏳ {reason} — until {until} IST "
+            f"({hours:02}:{minutes:02}:{seconds:02} left), {after}")
 
 
 def home_screen(settings, status_line="", now=None):
@@ -97,8 +98,8 @@ def home_screen(settings, status_line="", now=None):
     text = (
         "🎛️ Cuppons Store — Userbot Control\n"
         f"Status: {'▶️ ON' if enabled else '⏹ OFF'} · "
-        f"har {settings.get('interval_seconds', 30)} sec\n"
-        f"Group: {settings.get('group_target') or '(set nahi hai)'}\n"
+        f"every {settings.get('interval_seconds', 30)} sec\n"
+        f"Group: {settings.get('group_target') or '(not set)'}\n"
         f"🎨 {Design.current(settings).label}\n"
         f"Selected: {len(selected)} products · "
         f"Footer: {settings.get('footer_mode') or 'bot'} "
@@ -107,13 +108,15 @@ def home_screen(settings, status_line="", now=None):
         + (f"\n{status_line}" if status_line else "")
     )
     buttons = [
-        [("⏹ Off karo" if enabled else "▶️ On karo", "toggle_on"),
+        [("⏹ Turn off" if enabled else "▶️ Turn on", "toggle_on"),
          ("🚀 Post now", "post_now")],
         [("⭐ Stars group · Manual only", "stars:menu")],
         [("👁 Preview", "preview"), ("🧪 Send Test", "send_test")],
         [("✍️ Message text", "words"), ("🎨 Templates & styles", "design")],
+        [(f"💰 Prices: {'ON' if show_prices(settings) else 'OFF'}", "toggle_prices"),
+         (f"💳 Payments: {'ON' if show_payments(settings) else 'OFF'}", "toggle_payments")],
         [("🎨 Layout", "layout"), ("🟣 MUSE AI logo", "muse")],
-        [("🛍 Products select", "products:0"), ("📌 Selected", "selected:0")],
+        [("🛍 Select products", "products:0"), ("📌 Selected", "selected:0")],
         [(f"📦 Show stock: {'ON' if show_stock(settings) else 'OFF'}", "toggle_stock"),
          ("🏷 Product logos", "logo_setup")],
         [("⏱ Interval", "interval"), ("📊 Status", "status")],
@@ -126,7 +129,7 @@ def home_screen(settings, status_line="", now=None):
           "toggle_edit")],
     ]
     if safety and not flood_active(settings, now):
-        buttons.insert(0, [("▶️ Resume posting (safety pause hatao)",
+        buttons.insert(0, [("▶️ Resume posting",
                             "resume_safety")])
     return Screen(text, buttons)
 
@@ -172,7 +175,7 @@ def interval_screen(settings):
 
 def group_screen(settings):
     return Screen(
-        f"👥 Promotion group: {settings.get('group_target') or '(set nahi hai)'}\n"
+        f"👥 Promotion group: {settings.get('group_target') or '(not set)'}\n"
         "Auto-post ke liye free group. Paid group ke liye ⭐ Stars group kholo.",
         [[("✍️ Group set karo", "prompt:group")],
          [("🗑 Group hatao", "group_clear")],
@@ -219,7 +222,7 @@ def products_screen(products, settings, state, page=0):
         nav.append(("Next ➡️", f"products:{page + 1}"))
     buttons += [nav, [("📌 Selected dekho", "selected:0")], _back()]
     return Screen(
-        f"🛍 Products select karo (tap = select/unselect)\n"
+        f"🛍 Select products karo (tap = select/unselect)\n"
         f"Selected: {len(selected)} · live price/stock", buttons)
 
 
@@ -266,7 +269,7 @@ def design_buttons(draft, active, valid=True, words=False):
         buttons = []
         for key, label in options.items():
             choice = replace(draft, **{field: key})
-            if field == "template" and draft.wording != "rotate":
+            if field == "template" and not draft.rotates:
                 choice = replace(choice, wording="match")
             buttons.append((("✓ " if key == getattr(draft, field) else "") + label,
                             target + choice.code))
@@ -297,10 +300,10 @@ def layout_screen(settings):
              for key, label in LAYOUTS.items()]
     return Screen(
         "🎨 List layout\n"
-        "Spaced · har product ke beech ek khaali line\n"
-        "Compact · ek ke neeche ek product\n"
-        "Two lines · naam ke neeche price aur stock\n\n"
-        "Selected mein product tap karke short name aur order badlo.",
+        "Spaced · separate products with a blank line\n"
+        "Compact · one product per line\n"
+        "Two lines · show enabled details below each name\n\n"
+        "Tap a product in Selected to rename or reorder it.",
         [modes, [("📌 Selected", "selected:0"), ("👁 Preview", "layout_preview")], _back()])
 
 
@@ -338,7 +341,7 @@ def item_screen(settings, state, key):
              [("🏷 Product logo", f"brand:{token}"), ("👁 Preview", f"item_preview:{token}")],
              [("⬅️ Selected", f"selected:{pos // PAGE_SIZE}")]]
     return Screen(f"📌 {pos + 1}/{len(items)} · {name}\nPost mein naam • {alias}\n"
-                  "Price aur stock live catalog se aayenge.", rows)
+                  "Price and stock visibility follow your panel settings.", rows)
 
 
 def logo_setup_screen(settings):
@@ -453,7 +456,7 @@ def status_screen(settings, info, now=None):
     text = (
         "📊 Status\n"
         f"Poster: {'ON' if settings.get('enabled') else 'OFF'} · "
-        f"har {settings.get('interval_seconds', 30)} sec\n"
+        f"every {settings.get('interval_seconds', 30)} sec\n"
         + (f"{safety}\n" if safety else "Safety: ✅ koi pause nahi\n")
         + spacing
         + f"Lagataar send errors: {errors}\n"
@@ -462,6 +465,8 @@ def status_screen(settings, info, now=None):
         f" · agla: {pick_headline(settings) or '-'}\n"
         f"Group: {settings.get('group_target') or '(set nahi)'}\n"
         f"Selected: {len(selected)} products\n"
+        f"Prices: {'ON' if show_prices(settings) else 'OFF'} · "
+        f"Payments: {'ON' if show_payments(settings) else 'OFF'}\n"
         f"Footer: {settings.get('footer_mode') or 'bot'} "
         f"(@{settings.get('bot_username') or 'TheCupponsStoreBot'})\n"
         f"Delete previous: {settings.get('delete_previous', True)} · "
@@ -477,7 +482,7 @@ def status_screen(settings, info, now=None):
     )
     rows = [[("🔄 Refresh", "status")]]
     if safety and not flood_active(settings, now):
-        rows.insert(0, [("▶️ Resume posting (safety pause hatao)",
+        rows.insert(0, [("▶️ Resume posting",
                          "resume_safety")])
     rows.append(_back())
     return Screen(text, rows)
@@ -549,6 +554,15 @@ def apply_callback(data, settings, state):
         slots["_show_stock"] = visible = not show_stock(settings)
         return Transition(patch={"emoji_slots": slots}, screen="home",
                           notice="Stock visible" if visible else "Stock hidden · Sold out visible")
+    if data in ("toggle_prices", "toggle_payments"):
+        slots = display_slots(settings)
+        if data == "toggle_prices":
+            slots["_show_prices"] = not show_prices(settings)
+            notice = "Prices visible" if slots["_show_prices"] else "Prices hidden from posts"
+        else:
+            slots["_show_payments"] = not show_payments(settings)
+            notice = "Payment methods visible" if slots["_show_payments"] else "Payment methods hidden"
+        return Transition(patch={"emoji_slots": slots}, screen="home", notice=notice)
     if data == "logo_setup":
         return Transition(screen="logo_setup")
     if data == "create_logos":

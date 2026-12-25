@@ -58,6 +58,14 @@ def show_stock(settings):
     return display_slots(settings).get("_show_stock", True) is not False
 
 
+def show_prices(settings):
+    return display_slots(settings).get("_show_prices", True) is not False
+
+
+def show_payments(settings):
+    return display_slots(settings).get("_show_payments", True) is not False
+
+
 def with_logos(items, settings):
     """Store-supplied IDs outrank generated logos. Manual overrides win at render time."""
     pack = display_slots(settings).get("_brand_pack")

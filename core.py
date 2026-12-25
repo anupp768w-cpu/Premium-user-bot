@@ -15,13 +15,14 @@ import re
 import time
 from dataclasses import dataclass, field
 
-from logos import PAYMENTS, brand_slug, display_names, display_slots, show_stock, with_logos
+from logos import (PAYMENTS, brand_slug, display_names, display_slots,
+                   show_payments, show_prices, show_stock, with_logos)
 from design import Design
 from wording import message_text
 from autoemoji import logo_source_counts, merge_slots
-from catalog import CatalogError, normalise_selection, select_products
+from catalog import CatalogError, normalise_selection, select_products, strip_urls
 from render import (
-    footer_parts, normalise_brand_emojis, normalise_emoji_slots,
+    catalog_name, contains_amount, footer_parts, normalise_brand_emojis, normalise_emoji_slots,
     normalise_headlines, pick_headline, render_list,
 )
 
@@ -305,14 +306,23 @@ def build_plan(settings, products):
     headline = pick_headline(settings)  # rotating BIG sale headline
     design = Design.current(settings)
     names = display_names(settings)
-    intro, action = message_text(design, int(settings.get("headline_index") or 0), items, names)
+    prices = show_prices(settings)
+    if not prices:
+        if footer and contains_amount(footer.get("text", "")):
+            footer = None
+        # Use the same cleaned names in the introduction and the product rows.
+        names = {item["key"]: (catalog_name(strip_urls(names.get(item["key"])))
+                               or catalog_name(item["name"]) or "Product")
+                 for item in items}
+    intro, action = message_text(design, int(settings.get("headline_index") or 0),
+                                 items, names, prices=prices)
     if action and footer and footer.get("label") == "Order via":
         footer = {**footer, "label": action}
     text, entities = render_list(
         items, footer=footer, emoji_slots=slots, brand_emojis=brands,
         auto_logos=auto_logos, headline=headline, show_stock=show_stock(settings),
         layout=design.layout, template=design.template, style=design.style,
-        names=names, intro=intro)
+        names=names, intro=intro, show_prices=prices, show_payments=show_payments(settings))
     if len(text) > 4096:
         raise SkipCycle("List 4096 characters se badi hai. Compact layout, short names "
                         "ya kam products select karo.")
@@ -436,7 +446,7 @@ async def run_cycle(settings, fetch_products, sender, alert, save_state,
     interval = recovery_interval(settings)
     if interval > settings.get("interval_seconds", DEFAULT_INTERVAL):
         patch["interval_seconds"] = interval
-    if plan.headline or Design.current(settings).wording == "rotate":
+    if plan.headline or Design.current(settings).rotates:
         patch["headline_index"] = int(settings.get("headline_index") or 0) + 1
     saved = await persist(patch)
     if "interval_seconds" in patch:

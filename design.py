@@ -2,10 +2,12 @@
 from dataclasses import dataclass
 
 from logos import LAYOUTS, display_slots, layout_mode
-from wording import MESSAGES
+from wording import EXTRA_MESSAGES, MESSAGES
 
 WORDING = {"match": "Match template", "rotate": "Rotate", "plain": "List only",
-           **{key: message.label for key, message in MESSAGES.items()}}
+           **{key: message.label for key, message in MESSAGES.items()},
+           **{key: message.label for key, message in EXTRA_MESSAGES.items()},
+           "mix": "Rotate new 6"}
 
 TEMPLATES = {
     "ledger": "Ledger", "collection": "Collection", "outline": "Outline",
@@ -15,6 +17,7 @@ TEMPLATES = {
 STYLES = {
     "studio": "Studio", "edition": "Edition", "clean": "Clean",
     "original": "Original", "signature": "Signature", "press": "Press",
+    "bloom": "Bloom", "ticket": "Ticket", "mono": "Mono",
 }
 
 
@@ -45,6 +48,10 @@ class Design:
                 and parts[2] in LAYOUTS and parts[3] in WORDING):
             return cls(*parts)
         return None
+
+    @property
+    def rotates(self):
+        return self.wording in ("rotate", "mix")
 
     @property
     def code(self):
