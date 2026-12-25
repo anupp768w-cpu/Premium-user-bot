@@ -73,6 +73,16 @@ class SavedListTests(unittest.IsolatedAsyncioTestCase):
         await bot.on_saved_command(self.event)
         self.assertIn("2.85 USDT", self.message.edit.await_args.args[0])
 
+    async def test_dollar_list_and_one_time_hidden_price(self):
+        self.settings["emoji_slots"]["_show_usdt"] = False
+        await bot.on_saved_command(self.event)
+        text = self.message.edit.await_args.args[0]
+        self.assertIn("$ 2.85", text)
+        self.assertNotIn("USDT", text)
+        self.event.raw_text = "/list noprice"
+        await bot.on_saved_command(self.event)
+        self.assertNotIn("$", self.message.edit.await_args.args[0])
+
     async def test_unicode_fallback_keeps_text(self):
         self.message.edit.side_effect = [DocumentInvalidError(None), None]
         await bot.on_saved_command(self.event)

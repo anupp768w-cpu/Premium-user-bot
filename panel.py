@@ -15,12 +15,12 @@ import time
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta, timezone
 
-from catalog import format_price, normalise_selection, stock_label, strip_urls, toggle_always, toggle_selection
+from catalog import normalise_selection, price_label, stock_label, strip_urls, toggle_always, toggle_selection
 from autoemoji import SLOT_MATCH
 from design import Design, STYLES, TEMPLATES, WORDING
 from logos import (BRANDS, PAYMENTS, LAYOUTS, display_names, display_slots, include_sold_out,
                    layout_mode, reseller_mode,
-                   show_payments, show_prices, show_stock)
+                   show_payments, show_prices, show_stock, show_usdt)
 from core import (MIN_INTERVAL, cleared_safety, legacy_flood_wait, post_delay,
                   recovery_interval, safety_status)
 from render import (
@@ -96,6 +96,7 @@ def home_screen(settings, status_line="", now=None):
     selected = normalise_selection(settings.get("selected"))
     safety = safety_line(settings, now)
     reseller = reseller_mode(settings)
+    usdt = show_usdt(settings)
     headlines_on = settings.get("headlines_enabled", True) is not False
     text = (
         "🎛️ Cuppons Store — Userbot Control\n"
@@ -117,6 +118,7 @@ def home_screen(settings, status_line="", now=None):
         [("✍️ Message text", "words"), ("🎨 Templates & styles", "design")],
         [(f"💰 Prices: {'ON' if show_prices(settings) else 'OFF'}", "toggle_prices"),
          (f"💳 Payments: {'ON' if show_payments(settings) else 'OFF'}", "toggle_payments")],
+        [(f"💵 USDT: {'ON' if usdt else 'OFF'} · {price_label('1.90', usdt=usdt)}", "toggle_usdt")],
         [(f"🤝 Sell for Resellers: {'ON' if reseller else 'OFF'}",
           "reseller_off" if reseller else "reseller_preview")],
         [("🎨 Layout", "layout"), ("🟣 MUSE AI logo", "muse")],
@@ -213,9 +215,10 @@ def products_screen(products, settings, state, page=0):
     pages = max(1, (len(rows_sorted) + PAGE_SIZE - 1) // PAGE_SIZE)
     page = min(max(page, 0), pages - 1)
     buttons = []
+    usdt = show_usdt(settings)
     for p in rows_sorted[page * PAGE_SIZE:(page + 1) * PAGE_SIZE]:
         mark = "✅" if p["key"] in selected else "⬜"
-        label = (f"{mark} {p['name'][:34]} — {format_price(p['usd'])} USDT"
+        label = (f"{mark} {p['name'][:34]} — {price_label(p['usd'], usdt=usdt)}"
                  f" · {stock_label(p['stock'])}")
         buttons.append([(label, f"toggle:{state.key_token(p['key'])}:{page}")])
     nav = []
@@ -238,6 +241,7 @@ def selected_screen(settings, state, page=0, catalog_by_key=None):
                       [[("🛍 Products", "products:0")], _back()])
     pages = max(1, (len(entries) + PAGE_SIZE - 1) // PAGE_SIZE)
     page = min(max(page, 0), pages - 1)
+    usdt = show_usdt(settings)
     show_all = include_sold_out(settings)
     buttons = [[("✅ Show all" if show_all else "Show all", f"soldout:all:{page}"),
                 ("Per item" if show_all else "✅ Per item", f"soldout:item:{page}")]]
@@ -245,7 +249,7 @@ def selected_screen(settings, state, page=0, catalog_by_key=None):
         key = entry["key"]
         product = (catalog_by_key or {}).get(key)
         name = (display_names(settings).get(key) or (product["name"] if product else key))[:30]
-        live = (f"{stock_label(product['stock'])} · {format_price(product['usd'])} USDT"
+        live = (f"{stock_label(product['stock'])} · {price_label(product['usd'], usdt=usdt)}"
                 if product else "Missing from feed" if catalog_by_key is not None else "Feed offline")
         token = state.key_token(key)
         buttons.append([(f"✏️ {name} — {live}", f"edititem:{token}")])
@@ -475,6 +479,7 @@ def status_screen(settings, info, now=None):
         f"Sold-out items: {'Show all' if include_sold_out(settings) else 'Per item'}\n"
         f"Prices: {'ON' if show_prices(settings) else 'OFF'} · "
         f"Payments: {'ON' if show_payments(settings) else 'OFF'}\n"
+        f"Price format: {price_label('1.90', usdt=show_usdt(settings))}\n"
         f"Price source: {'Reseller API' if reseller_mode(settings) else 'Retail'}\n"
         f"Footer: {settings.get('footer_mode') or 'bot'} "
         f"(@{settings.get('bot_username') or 'TheCupponsStoreBot'})\n"
@@ -563,6 +568,13 @@ def apply_callback(data, settings, state):
         slots["_show_stock"] = visible = not show_stock(settings)
         return Transition(patch={"emoji_slots": slots}, screen="home",
                           notice="Stock visible" if visible else "Stock labels hidden")
+    if data == "toggle_usdt":
+        slots = display_slots(settings)
+        slots["_show_usdt"] = usdt = not show_usdt(settings)
+        notice = f"Price format: {price_label('1.90', usdt=usdt)}"
+        if not show_prices(settings):
+            notice += " · Turn Prices ON to show amounts"
+        return Transition(patch={"emoji_slots": slots}, screen="home", notice=notice)
     if data in ("toggle_prices", "toggle_payments"):
         slots = display_slots(settings)
         if data == "toggle_prices":

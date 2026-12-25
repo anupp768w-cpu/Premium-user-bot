@@ -2,7 +2,7 @@
 from dataclasses import dataclass
 from decimal import Decimal
 
-from catalog import format_price, strip_urls
+from catalog import price_label, strip_urls
 
 
 @dataclass(frozen=True)
@@ -20,10 +20,10 @@ MESSAGES = {
                        "Looking for your next upgrade? Here’s what you can order today.",
                        "Shop at"),
     "price": Message("Budget", "Find your price",
-                     "Start with {cheapest} at {minimum} USDT, the lowest price on this list.",
+                     "Start with {cheapest} at {minimum}, the lowest price on this list.",
                      "Check prices at"),
     "spotlight": Message("Featured", "In the spotlight",
-                         "Today’s pick is {first} for {price} USDT.",
+                         "Today’s pick is {first} for {price}.",
                          "Get it from"),
     "ledger": Message("Compare", "Price check",
                       "Comparing plans? Check the full price alongside the duration to see which works best for you.",
@@ -105,7 +105,7 @@ def message_pool(design, *, prices=True):
     return [get(key)]
 
 
-def message_text(design, index, items, names, *, prices=True, show_stock=True):
+def message_text(design, index, items, names, *, prices=True, show_stock=True, usdt=True):
     pool = message_pool(design, prices=prices)
     if not pool:
         return "", ""
@@ -125,6 +125,6 @@ def message_text(design, index, items, names, *, prices=True, show_stock=True):
                   selection="one product" if count == 1 else f"{count} products")
     if prices:
         cheapest = min(available, key=lambda item: Decimal(str(item["usd"])))
-        fields.update(price=format_price(first["usd"]), cheapest=name(cheapest),
-                      minimum=format_price(cheapest["usd"]))
+        fields.update(price=price_label(first["usd"], usdt=usdt), cheapest=name(cheapest),
+                      minimum=price_label(cheapest["usd"], usdt=usdt))
     return message.intro.format(**fields), message.action

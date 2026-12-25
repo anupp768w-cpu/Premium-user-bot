@@ -16,7 +16,7 @@ import time
 from dataclasses import dataclass, field
 
 from logos import (PAYMENTS, brand_slug, display_names, display_slots, include_sold_out, reseller_mode,
-                   show_payments, show_prices, show_stock, with_logos)
+                   show_payments, show_prices, show_stock, show_usdt, with_logos)
 from design import Design
 from wording import message_text
 from autoemoji import logo_source_counts, merge_slots
@@ -61,6 +61,8 @@ def merge_settings(raw):
     if isinstance(raw, dict):
         settings.update({k: v for k, v in raw.items() if v is not None})
     settings["selected"] = normalise_selection(settings.get("selected"))
+    if isinstance(settings["emoji_slots"], dict):
+        settings["emoji_slots"] = settings["emoji_slots"].copy()
     try:
         settings["interval_seconds"] = max(
             int(settings.get("interval_seconds") or DEFAULT_INTERVAL), MIN_INTERVAL)
@@ -318,8 +320,9 @@ def build_plan(settings, products):
                                or catalog_name(item["name"]) or "Product")
                  for item in items}
     stock_visible = show_stock(settings)
+    usdt = show_usdt(settings)
     intro, action = message_text(design, int(settings.get("headline_index") or 0),
-                                 items, names, prices=prices, show_stock=stock_visible)
+                                 items, names, prices=prices, show_stock=stock_visible, usdt=usdt)
     if action and footer and footer.get("label") == "Order via":
         footer = {**footer, "label": action}
     text, entities = render_list(
@@ -327,7 +330,7 @@ def build_plan(settings, products):
         auto_logos=auto_logos, headline=headline, show_stock=stock_visible,
         layout=design.layout, template=design.template, style=design.style,
         names=names, intro=intro, show_prices=prices, show_payments=show_payments(settings),
-        reseller=reseller)
+        reseller=reseller, usdt=usdt)
     if len(text) > 4096:
         raise SkipCycle("List 4096 characters se badi hai. Compact layout, short names "
                         "ya kam products select karo.")

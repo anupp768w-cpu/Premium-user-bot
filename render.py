@@ -18,7 +18,7 @@ from logos import PAYMENTS, reseller_mode, show_prices as prices_visible, show_s
 from design import Design
 from wording import message_pool
 from autoemoji import brand_icon_for
-from catalog import LOW_STOCK_AT, CatalogError, format_price, strip_urls
+from catalog import LOW_STOCK_AT, CatalogError, price_parts, strip_urls
 
 DEFAULT_BOT_USERNAME = "TheCupponsStoreBot"
 DIVIDER = "──────────────────"
@@ -392,7 +392,7 @@ def render_list(items, footer=None, emoji_slots=None, brand_emojis=None,
                 store_name="Cuppons Store", auto_logos=True, headline=None,
                 show_stock=True, layout="spaced", names=None,
                 template="classic", style="original", intro="",
-                show_prices=True, show_payments=True, reseller=False):
+                show_prices=True, show_payments=True, reseller=False, usdt=True):
     """One premium list post -> (plain_text, entity_dicts)."""
     if not items:
         raise CatalogError("no selected products to post")
@@ -421,8 +421,8 @@ def render_list(items, footer=None, emoji_slots=None, brand_emojis=None,
         sold_out = int(item.get("stock") or 0) <= 0
         name = strip_urls((names or {}).get(item["key"])) or strip_urls(item["name"]) or item["key"]
         if show_prices:
-            amount = format_price(item["usd"])
-            price = f"{amount} USDT"
+            prefix, amount, suffix = price_parts(item["usd"], usdt=usdt)
+            price = prefix + amount + suffix
         if spotlight:
             b.add("FEATURED", italic=True).add("\n")
         elif template == "numbered":
@@ -444,7 +444,7 @@ def render_list(items, footer=None, emoji_slots=None, brand_emojis=None,
                     separator = "\n│       " if index < len(items) - 1 else "\n\u2003     "
             b.add(separator)
             if template == "ledger":
-                b.add(amount, code=True).add(" USDT")
+                b.add(prefix).add(amount, code=True).add(suffix)
             else:
                 b.add(price, bold=template != "mini", italic=template == "mini")
         if show_stock:

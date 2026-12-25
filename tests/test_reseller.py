@@ -147,6 +147,21 @@ class ResellerTests(unittest.IsolatedAsyncioTestCase):
             self.assertNotIn("Video", plan.text)
             self.assertIn("5.11 USDT", plan.text)
 
+    async def test_dollar_toggle_with_reseller_preview_and_scheduler(self):
+        await self.tap("toggle_usdt")
+        await self.tap("reseller_preview")
+        preview = self.control.edit_message.await_args.args[2]
+        self.assertIn("Start with Music at $ 5.11", preview)
+        self.assertIn("$ 8.875123", preview)
+        self.assertNotIn("USDT", preview)
+        await self.tap("reseller_enable")
+        sender = AsyncMock()
+        sender.send.return_value = 22
+        with (patch.object(bot, "GroupSender", return_value=sender),
+              patch.object(bot, "fetch_auto_emoji_slots", AsyncMock())):
+            self.assertEqual(await bot.do_cycle(), 22)
+        self.assertEqual(sender.send.await_args.args[0].text, preview)
+
     async def test_scheduler_uses_live_reseller_price(self):
         sender = AsyncMock()
         sender.send.return_value = 22

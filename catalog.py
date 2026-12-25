@@ -75,15 +75,25 @@ def parse_catalog(data, *, reseller=False):
     return products
 
 
-def format_price(value):
-    """Exact USDT price, trailing zeros trimmed, minimum 2 decimals."""
+def format_price(value, *, compact=False):
+    """Keep every significant decimal digit without rounding the source price."""
     price = Decimal(str(value))
-    text = format(price.normalize(), "f") if price else "0"
-    if "." not in text:
-        text += ".00"
-    elif len(text.split(".")[1]) == 1:
-        text += "0"
-    return text
+    whole, _, fraction = format(price, "f").partition(".") if price else ("0", "", "")
+    fraction = fraction.rstrip("0")
+    if not compact:
+        fraction = fraction.ljust(2, "0")
+    return f"{whole}.{fraction}" if fraction else whole
+
+
+def price_parts(value, *, usdt=True):
+    """Separate the currency so the ledger can style just the number."""
+    if usdt:
+        return "", format_price(value), " USDT"
+    return "$ ", format_price(value, compact=True), ""
+
+
+def price_label(value, *, usdt=True):
+    return "".join(price_parts(value, usdt=usdt))
 
 
 def stock_label(stock):

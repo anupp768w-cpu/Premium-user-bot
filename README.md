@@ -79,6 +79,11 @@ identifies these posts. Check custom text for any manually typed retail rates.
 
 ## ✍️ English message text
 
+**Choose a price format** with `/panel` → **💵 USDT**. ON keeps `1.90 USDT`
+(the default). OFF shows `$ 1.9`. The button saves your choice for retail and
+reseller lists, including Saved Messages. Only the display changes. The bot
+does no currency conversion and keeps all significant decimal places.
+
 **Hide prices for every post** with `/panel` → **💰 Prices** → **OFF**.
 Use **Preview** to check the catalog. **💳 Payments** separately controls
 the Binance Pay and UPI row. Both switches start ON and save immediately.
@@ -89,7 +94,7 @@ This leaves scheduled posts unchanged. The normal `/list` command follows
 the panel settings.
 
 With prices hidden, the bot switches to catalog headings and introductions
-and omits the USDT amounts. It skips custom headlines and footers containing
+and omits amounts in either format. It skips custom headlines and footers containing
 recognized amounts such as $10, ₹499 or 2.50 USDT, and strips these amounts
 from product labels. Check custom text for bare amounts or other currencies.
 The private product picker still shows live prices. Stars approval still
@@ -138,7 +143,7 @@ works with all nine product templates.
 | Spotlight | Pehla available product featured quote mein |
 | Cards | Har product Telegram ke alag quote mein |
 | Numbered | Selected order mein 01, 02, 03… |
-| Price first | USDT price ke baad logo aur naam |
+| Price first | Price followed by the product logo and name |
 | Minimal | Bold naam, italic price |
 
 **Studio** mein quoted heading aur list ka product count hai. **Edition** mein

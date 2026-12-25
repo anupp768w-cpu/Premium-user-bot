@@ -5,11 +5,12 @@ import unicodedata
 import unittest
 from unittest.mock import AsyncMock
 
-from catalog import parse_catalog
+from catalog import parse_catalog, price_label
 from core import build_plan, merge_settings, run_cycle
 from design import Design, STYLES, TEMPLATES, WORDING
 from logos import LAYOUTS, show_payments, show_prices, show_stock
-from panel import PanelState, apply_callback, home_screen, status_screen
+from panel import (PanelState, apply_callback, home_screen, products_screen,
+                   selected_screen, status_screen)
 from render import utf16_len, utf16_slice
 from wording import EXTRA_MESSAGES
 
@@ -45,6 +46,52 @@ class CatalogStyles(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(utf16_len(content), entity["length"])
             if entity.get("document_id") == 456:
                 self.assertEqual(content, "🎧")
+
+    def test_usdt_toggle_persists_independently_of_price_visibility(self):
+        original = build_plan(self.settings, self.items)
+        self.assertIn(("💵 USDT: ON · 1.90 USDT", "toggle_usdt"),
+                      sum(home_screen(self.settings).buttons, []))
+        self.toggle("prices")
+        self.toggle("usdt")
+        hidden = build_plan(self.settings, self.items)
+        self.check_hidden(hidden)
+        self.assertNotIn("$", hidden.text)
+        self.toggle("prices")
+        self.assertIn(("💵 USDT: OFF · $ 1.9", "toggle_usdt"),
+                      sum(home_screen(self.settings).buttons, []))
+        self.assertIn("Price format: $ 1.9", status_screen(self.settings, {}).text)
+        state = PanelState()
+        for screen in (products_screen(self.items, self.settings, state),
+                       selected_screen(self.settings, state, 0, {p["key"]: p for p in self.items})):
+            self.assertIn("$ 10.99", str(screen.buttons))
+            self.assertNotIn("USDT", str(screen.buttons))
+        self.toggle("usdt")
+        self.assertEqual(build_plan(self.settings, self.items), original)
+
+    def test_dollar_setting_does_not_change_fresh_defaults(self):
+        settings = merge_settings({})
+        settings["emoji_slots"]["_show_usdt"] = False
+        self.assertIn("USDT: ON", str(home_screen(merge_settings({})).buttons))
+
+    def test_compact_dollars_keep_significant_digits(self):
+        for value, expected in [("0.00", "0"), ("10.00", "10"), ("1.90", "1.9"),
+                                ("0.017640", "0.01764"), ("1E-6", "0.000001")]:
+            self.assertEqual(price_label(value, usdt=False), "$ " + expected)
+        self.assertEqual(price_label("1.9"), "1.90 USDT")
+
+    def test_dollar_templates_intros_and_ledger_entities(self):
+        self.toggle("usdt")
+        for template, layout in itertools.product(TEMPLATES, LAYOUTS):
+            with self.subTest(template=template, layout=layout):
+                self.settings.update(Design(template, "press", layout).patch(self.settings))
+                plan = build_plan(self.settings, self.items)
+                self.assertNotIn("USDT", plan.text)
+                self.assertIn("$ 5.05", plan.text)
+                self.assertEqual(plan.text.count("$ 10.99"), 2 if template in ("price", "spotlight") else 1)
+                if template == "ledger":
+                    amounts = [utf16_slice(plan.text, e["offset"], e["length"])
+                               for e in plan.entities if e["type"] == "code"]
+                    self.assertEqual(amounts, ["10.99", "5.05"])
 
     def test_all_designs_without_prices(self):
         self.toggle("prices")
